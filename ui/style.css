@@ -410,16 +410,64 @@ em {
   object-fit: contain;
   border-radius: 7px;
 }
-.equal {
-  height: 14px;
-  width: 18px;
-  background: repeating-linear-gradient(90deg, #c1a2ff 0 2px, transparent 2px 4px);
-  animation: pulse 0.65s ease infinite alternate;
+#signal {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 21px;
+  color: var(--lav);
 }
-@keyframes pulse {
-  to {
-    transform: scaleY(0.35);
-  }
+#signal i {
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: currentColor;
+  transition: transform 110ms linear;
+}
+#active.listening {
+  background: linear-gradient(110deg, #142831, #201d34);
+  border-color: #81efd74a;
+}
+.listening #signal {
+  color: #86f4de;
+}
+#active:not(.listening) #signal i {
+  animation: meter-wave 620ms ease-in-out infinite alternate;
+}
+#signal i:nth-child(3n) { animation-delay: -400ms !important; }
+#signal i:nth-child(3n + 1) { animation-delay: -220ms !important; }
+#active {
+  height: auto;
+  min-height: 40px;
+  padding-block: 3px;
+}
+#state { line-height: 1.3; }
+#active:not([hidden]) + #attach + #compose {
+  box-shadow: 0 0 34px #9973ff24;
+}
+.msg,
+dialog[open],
+#active {
+  animation: rise 220ms ease-out;
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+#mic.busy {
+  position: relative;
+}
+#mic.busy::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 1px solid #ff97bf;
+  border-radius: 50%;
+  animation: mic-ring 1.8s ease-out infinite;
+}
+@keyframes mic-ring {
+  from { transform: scale(1); opacity: 0.8; }
+  to { transform: scale(1.38); opacity: 0; }
 }
 #chat {
   overflow: auto;
@@ -696,7 +744,7 @@ h2 {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  * {
+  *, *::before, *::after {
     animation: none !important;
     transition: none !important;
   }
@@ -883,11 +931,13 @@ h2 {
     transform: scaleY(1);
   }
 }
-.still .meter i,
-.still #control,
-.still.control-bar,
-.still .review {
+.still *, .still *::before, .still *::after, .still.control-bar {
   animation: none !important;
+  transition: none !important;
+}
+.still #signal i,
+.still .working.loud .meter {
+  transform: none !important;
 }
 @media (max-width: 910px) {
   #control {

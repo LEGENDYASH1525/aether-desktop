@@ -1,3 +1,5 @@
+import { siteHost } from './ui/apps.js';
+import { chromePath } from './windows.mjs';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { runProcess, childEnv } from './providers.mjs';
@@ -29,10 +31,28 @@ export function searchURL(name) {
   url.searchParams.set('q', name.trim());
   return url.href;
 }
-export function searchWeb(name) {
-  const url = searchURL(name);
+export function browserURL(action, value) {
+  if (action === 'search') return searchURL(value);
+  if (action === 'visit') {
+    const host = siteHost(value);
+    if (!host) throw Error('Unknown site');
+    return 'https://' + host + '/';
+  }
+  if (
+    !['web-search', 'youtube-search'].includes(action) ||
+    !validText(value) || value.length > 240 ||
+    /\b(?:password|passcode|token|secret|api[ _-]?key|otp)\b|[a-z0-9_-]{28,}|[@\\]|:\/\//i.test(value)
+  ) throw Error('Use a short public search phrase');
+  const base = action === 'youtube-search'
+    ? 'https://www.youtube.com/results?search_query='
+    : 'https://www.google.com/search?q=';
+  return base + encodeURIComponent(value.trim());
+}
+
+function browse(url, chrome) {
+  const exe = chrome ? chromePath() : null;
   return new Promise((resolve, reject) => {
-    const child = spawn(join(root, 'explorer.exe'), [url], {
+    const child = spawn(exe || join(root, 'explorer.exe'), [url], {
       env: childEnv(),
       cwd: system,
       detached: true,
@@ -42,7 +62,7 @@ export function searchWeb(name) {
     child.once('error', reject);
     child.once('spawn', () => {
       child.unref();
-      resolve('searched');
+      resolve(exe ? 'chrome' : 'default');
     });
   });
 }
@@ -142,10 +162,12 @@ if(!$field.Equals($again) -or ![AetherText]::Write($hwnd,$field.Current.ProcessI
 'typed'
 `;
 
-export async function windowsAction(action, value, signal) {
+export async function windowsAction(action, value, signal, chrome = false) {
   if (process.platform !== 'win32') throw Error('Requires Windows');
-  if (action === 'search') return searchWeb(value);
-  if (action !== 'close-app' && action !== 'type-text') throw Error('Unknown command');
+  if (action !== 'close-app' && action !== 'type-text') {
+    const browser = await browse(browserURL(action, value), chrome);
+    return action === 'search' ? 'searched' : browser;
+  }
   const typing = action === 'type-text';
   if (!(typing ? validText(value) : validName(value))) throw Error('Invalid input');
   return runProcess(

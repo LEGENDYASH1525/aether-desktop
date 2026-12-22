@@ -72,6 +72,21 @@ export function launchSpec(entry) {
   return { exe: entry.target, args: [], cwd: path.dirname(entry.target) };
 }
 
+function installDirs() {
+  return [
+    process.env.ProgramW6432,
+    process.env.ProgramFiles,
+    process.env['ProgramFiles(x86)'],
+    process.env.LOCALAPPDATA,
+  ].filter(Boolean);
+}
+
+export function chromePath() {
+  return installDirs()
+    .map((d) => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe'))
+    .find((file) => localPath(file) && existsSync(file));
+}
+
 function fallbackApps() {
   const result = [];
   function installed(name, ...files) {
@@ -84,19 +99,11 @@ function fallbackApps() {
     ['Paint', 'mspaint.exe'],
   ])
     installed(name, path.join(system, file));
-  const dirs = [
-    process.env.ProgramW6432,
-    process.env.ProgramFiles,
-    process.env['ProgramFiles(x86)'],
-    process.env.LOCALAPPDATA,
-  ].filter(Boolean);
-  installed(
-    'Google Chrome',
-    ...dirs.map((d) => path.join(d, 'Google', 'Chrome', 'Application', 'chrome.exe')),
-  );
+  const chrome = chromePath();
+  if (chrome) installed('Google Chrome', chrome);
   installed(
     'Excel',
-    ...dirs.flatMap((d) =>
+    ...installDirs().flatMap((d) =>
       ['root\\Office16', 'Office16', 'Office15'].map((folder) =>
         path.join(d, 'Microsoft Office', folder, 'EXCEL.EXE'),
       ),

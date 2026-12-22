@@ -29,6 +29,56 @@ export function searchApps(entries, query) {
   return { matches: [...exact, ...partial], unique: exact.length === 1 ? exact[0] : null };
 }
 
+// The service also checks this list. Spoken names never become arbitrary URLs.
+const sites = new Map([
+  ['youtube', 'www.youtube.com'],
+  ['google', 'www.google.com'],
+  ['gmail', 'mail.google.com'],
+  ['gmail.com', 'mail.google.com'],
+  ['github', 'github.com'],
+  ['wikipedia', 'www.wikipedia.org'],
+  ['reddit', 'www.reddit.com'],
+  ['spotify', 'open.spotify.com'],
+  ['spotify.com', 'open.spotify.com'],
+  ['google maps', 'maps.google.com'],
+]);
+export function siteHost(value) {
+  if (typeof value !== 'string' || value.length > 100) return;
+  const name = value.toLowerCase().trim()
+    .replace(/^https:\/\/|\/$/g, '')
+    .replace(/\s+dot\s+/g, '.')
+    .replace(/^www\./, '')
+    .replace(/^you tube\b/, 'youtube');
+  if (sites.has(name)) return sites.get(name);
+  for (const host of sites.values())
+    if (name === host.replace(/^www\./, '')) return host;
+}
+
+export function browserCommand(text) {
+  if (typeof text !== 'string' || text.length > 600 || /[\r\n]/.test(text)) return null;
+  let s = text.trim()
+    .replace(/^(?:(?:can|could|would) you )?(?:please )?/i, '')
+    .replace(/[.!?]+$/, '')
+    .replace(/,? please$/i, '').trim();
+  const prefix = /^(?:open|launch|start) (?:google )?chrome\b(?:,?\s+(?:and then |and |then )?|,\s*)/i;
+  const suffix = /\s+(?:in|on|using) (?:google )?chrome$/i;
+  const chrome = prefix.test(s) || suffix.test(s);
+  s = s.replace(prefix, '').replace(suffix, '').trim();
+  const search = s.match(/^(?:search(?: the web)?|look up|google(?! chrome\b))\s+(?:for\s+)?(.+)$/i);
+  const open = s.match(/^(?:open|visit|go to|navigate to|launch)\s+(.+)$/i);
+  let value = (search?.[1] || open?.[1] || s).trim();
+  let kind;
+  const domain = /(?:dot |\.)(?:com|org)\/?$/i.test(value);
+  if (siteHost(value) && (search || chrome || domain || (open && !/^spotify$/i.test(value)))) {
+    kind = 'visit';
+  } else if (search) {
+    const video = value.match(/^(?:(?:on )?you\s?tube(?:\.com)?\s+(?:for\s+)?(.+)|(.+?)\s+on\s+you\s?tube(?:\.com)?)$/i);
+    kind = video ? 'youtube-search' : 'web-search';
+    value = (video?.[1] || video?.[2] || value.replace(/^google for |^on google for | on google$/i, '')).trim();
+  } else return null;
+  return { kind, value, chrome };
+}
+
 // Only route explicit desktop commands. Preserve capitalization and punctuation in dictation.
 export function command(text) {
   const s = text.trim();
@@ -36,6 +86,8 @@ export function command(text) {
     s.match(/^(?:please )?type(?: this(?: text)?)?(?:\s*[:,]\s*|\s+)(.+)$/i) ||
     s.match(/^(.+?)[, ]+type this[.!?]?$/i);
   if (typed) return { kind: 'type-text', value: typed[1].trim().replace(/^["“](.*)["”]$/, '$1') };
+  const web = browserCommand(s);
+  if (web) return web;
   const match = s.match(
     /^(?:please )?(open|start|launch|close|quit|exit)\s+(?:the )?(.+?)(?: on my (?:pc|computer))?(?: please)?[.!?]*$/i,
   );

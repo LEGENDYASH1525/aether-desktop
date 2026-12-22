@@ -1,4 +1,4 @@
-import { searchApps, command } from './apps.js';
+import { searchApps, command, browserCommand, siteHost } from './apps.js';
 import { animate } from './orb.js';
 import { startLive } from './voice.js';
 
@@ -53,6 +53,7 @@ const token = location.hash.slice(1) || sessionStorage.getItem('session');
 history.replaceState(null, '', '/');
 if (token) sessionStorage.setItem('session', token);
 let status = {},
+  preferChrome = false,
   provider = 'tools',
   model = '',
   attachment = '',
@@ -203,7 +204,7 @@ function setProvider(p, id = '') {
     p === 'tools'
       ? 'Speak or type a command to get started.'
       : p === 'codex'
-        ? 'Review each request before it goes to Codex.'
+        ? 'Codex for questions · desktop commands run locally.'
         : 'Connected to ' + id;
   close();
 }
@@ -291,6 +292,7 @@ function sessionsMenu() {
       () => {
         stop();
         remove();
+        preferChrome = false;
         items = list;
         chat.replaceChildren();
         items.forEach(draw);
@@ -312,6 +314,7 @@ function sessionsMenu() {
 }
 function reset() {
   stop();
+  preferChrome = false;
   remove();
   chat.replaceChildren();
   showChat();
@@ -334,7 +337,7 @@ function settings() {
   });
   row('mini', 'Animation', orb.motionOn ? 'On' : 'Off', () => {
     orb.motion(!orb.motionOn);
-    document.body.classList.toggle('still', !orb.motionOn);
+    box.closest('main').classList.toggle('still', !orb.motionOn);
     updateBar();
     settings();
   });
@@ -351,13 +354,13 @@ function settings() {
 function help() {
   panel('Quick guide');
   note(
-    'Local tools understand commands like “What time is it?”, “set a timer for 5 minutes”, “open Chrome”, “launch Excel” and “system info”.',
+    'Try “open Chrome”, then “search YouTube dot com”, “search YouTube for lofi” or “search for coffee shops”. Browser commands work in chat, voice and the floating bar. Use only public search terms.',
   );
   note(
     'For broader questions, choose Codex or Ollama from the top menu. Only the current message and any attached preview are submitted. Include the relevant code in the prompt.',
   );
   note(
-    'Space opens voice options when the message box is unfocused. Esc stops work. A timer runs while this window stays open.',
+    'Space opens voice when the message box is unfocused. Ctrl+K gives you Windows dictation and timers. Esc stops the current request.',
   );
   row('grid', 'Browse tools', '', tools);
 }
@@ -502,6 +505,10 @@ async function launch(query = '', voice = null) {
   if (!item || controller.signal.aborted || canceled()) return 'No app selected.';
   try {
     await request('open', { id: item.id }, voice?.ctrl.signal);
+    if (canceled() || controller.signal.aborted) return 'Canceled.';
+    if (searchApps([item], 'Chrome').unique) preferChrome = true;
+    else if (/^(?:Microsoft Edge|Edge|Brave(?: Browser)?|(?:Mozilla )?Firefox)$/i.test(item.name))
+      preferChrome = false;
     if (!voice) say('Asked Windows to open ' + item.name + '.');
     return 'Launch requested. Window appearance is not verified.';
   } catch {
@@ -520,12 +527,13 @@ const reports = {
 async function desktopCommand(cmd, voice = null) {
   if (cmd.kind === 'open') return launch(cmd.value, voice);
   const typing = cmd.kind === 'type-text';
-  const ctrl = voice
-    ? (relay = new AbortController())
-    : begin(typing ? 'Choose a field…' : 'Looking for the app…');
+  const browsing = ['visit', 'web-search', 'youtube-search'].includes(cmd.kind);
+  const label = browsing ? 'Opening the browser…' : typing ? 'Choose a field…' : 'Looking for the app…';
+  const ctrl = voice ? (relay = new AbortController()) : begin(label);
+  if (voice) running(label);
   let result = 'Canceled.';
   try {
-    if (!status.win) throw Error();
+    if (!status.win) throw Error('Desktop commands require Windows.');
     if (typing) {
       for (let n = 3; n > 0; n--) {
         if (ctrl.signal.aborted) return result;
@@ -535,14 +543,26 @@ async function desktopCommand(cmd, voice = null) {
       if (ctrl.signal.aborted) return result;
       running('Inserting text…');
     }
-    const reply = await request(cmd.kind, { value: cmd.value }, ctrl.signal);
+    const chrome = browsing && (cmd.chrome || preferChrome);
+    const reply = await request(cmd.kind, { value: cmd.value, chrome }, ctrl.signal);
+    if (ctrl.signal.aborted) return result;
     result = reports[reply.result] || 'Action unavailable.';
+    if (browsing) {
+      const browser = reply.result === 'chrome' ? 'Chrome' : 'your default browser';
+      const where = cmd.kind === 'visit' ? siteHost(cmd.value)
+        : cmd.kind === 'youtube-search' ? 'YouTube results' : 'Google results';
+      result = 'Asked ' + browser + ' to open ' + where + '.';
+      preferChrome = reply.result === 'chrome';
+    }
+    if (reply.result === 'closed' && /^(?:google )?chrome(?: browser)?$/i.test(cmd.value))
+      preferChrome = false;
     if (typing && reply.result === 'blocked')
       result =
         'Click an editable field outside Aether, then try again. Password fields and terminals are blocked.';
-  } catch {
+  } catch (e) {
     if (ctrl.signal.aborted) return result;
-    result = typing
+    if (browsing || !status.win) result = e.message;
+    else result = typing
       ? 'Text entry failed. Try a short line in a focused Windows editor.'
       : 'Could not complete the Windows request.';
   } finally {
@@ -601,14 +621,19 @@ function startTimer(seconds) {
   tick = setInterval(update, 250);
   update();
 }
+const duration = /^(?:(?:set|start) (?:a )?timer (?:for )?|timer )?(\d+) ?(s|seconds?|m|minutes?|h|hours?)(?: timer)?$/;
+function isLocalCommand(text) {
+  const q = text.toLowerCase().replace(/[.?!]+$/, '');
+  return duration.test(q) ||
+    /^(?:system info|what(?:'s| is) the (?:time|date)(?: today)?|help|capture screen|screenshot)$/.test(q) ||
+    /^(?:(?:set|start|stop|cancel) (?:a )?)?timer$/.test(q);
+}
 async function local(text) {
   const q = text
     .trim()
     .toLowerCase()
     .replace(/[.?!]+$/, '');
-  const t = q.match(
-    /^(?:set (?:a )?timer (?:for )?|timer )?(\d+) ?(s|seconds?|m|minutes?|h|hours?)(?: timer)?$/,
-  );
+  const t = q.match(duration);
   if (t) {
     startTimer(+t[1] * { s: 1, m: 60, h: 3600 }[t[2][0]]);
     return;
@@ -693,7 +718,7 @@ function running(message) {
     message ||
     {
       tools: 'Speak or type a command to get started.',
-      codex: 'Review each request before it goes to Codex.',
+      codex: 'Codex for questions · desktop commands run locally.',
       ollama: 'Connected to ' + model,
     }[provider];
   energy(message ? 0.45 : 0);
@@ -729,8 +754,8 @@ async function submit() {
     add(cmd.kind === 'type-text' ? 'Type dictated text' : text, true);
     return desktopCommand(cmd);
   }
-  const mode = provider,
-    img = attachment;
+  const img = attachment;
+  const mode = !img && isLocalCommand(text) ? 'tools' : provider;
   if (mode === 'tools' && img) {
     providers();
     return;
@@ -772,6 +797,11 @@ function stopTask() {
   task = null;
   running('');
 }
+function voiceInput() {
+  if (task) return stop();
+  if (status.gemini) return gemini();
+  voiceMenu();
+}
 function voiceMenu() {
   if (task) return stop();
   panel('Voice input');
@@ -805,11 +835,11 @@ async function voiceApp(p, ctrl) {
   if (modal.open)
     return request('answer', { id: p.id, result: 'Another dialog is open.' }, ctrl.signal);
   liveId = p.id;
-  const cmd = p.dictation
+  const cmd = p.browse || (p.dictation
     ? { kind: 'type-text', value: p.dictation }
     : p.closeApp
       ? { kind: 'close-app', value: p.closeApp }
-      : { kind: 'open', value: p.app };
+      : browserCommand('open ' + p.app) || { kind: 'open', value: p.app });
   const result = await desktopCommand(cmd, { ctrl, id: p.id });
   if (liveId !== p.id || ctrl.signal.aborted) return;
   liveId = null;
@@ -865,17 +895,19 @@ async function gemini() {
     note('Without a key you can still use Windows dictation and local commands.');
     return;
   }
+  const useCodex = provider === 'codex';
   if (
     !(await approval(
-      'Start Gemini Live?',
-      'Microphone audio streams to Google until you press Stop or the session ends (15 minutes maximum). API charges may apply. No screen capture is included. Voice commands can open or close apps and type text after 3 seconds. Missing app names are searched on Google. Beware of nearby speech. Use headphones for clearer interruptions.',
+      useCodex ? 'Gemini Live with Codex' : 'Start Gemini Live?',
+      (useCodex ? 'Codex handles questions after review. You choose whether Google can read each answer aloud. ' : '') +
+      'Audio streams to Google for up to 15 minutes or until Stop. Charges may apply. Nearby speech can open or close apps, type after 3 seconds, visit sites and search Google or YouTube. Missing app names go to Google. Avoid private details.',
       'Connect microphone',
     ))
   )
     return;
   window.speechSynthesis?.cancel();
-  const ctrl = begin('Connecting to Gemini…');
   live = true;
+  const ctrl = begin('Connecting to Gemini…');
   let user, assistant;
   function event(p) {
     if (ctrl.signal.aborted) return;
@@ -896,12 +928,18 @@ async function gemini() {
     }
     if (p.cancel && p.cancel === liveId) {
       relay?.abort();
+      lookup?.abort();
       liveId = null;
       close();
       running('Gemini Live · mic on');
     }
-    if (p.app || p.closeApp || p.dictation)
-      voiceApp(p, ctrl).catch(() => notify('App request unavailable.'));
+    if (p.browse || p.app || p.closeApp || p.dictation)
+      voiceApp(p, ctrl).catch(() => {
+        if (!ctrl.signal.aborted) {
+          stop();
+          notify('Voice command interrupted. Reconnect to try again.');
+        }
+      });
     if (p.question)
       handoff(p, ctrl).catch(() => {
         if (!ctrl.signal.aborted) {
@@ -911,7 +949,7 @@ async function gemini() {
       });
   }
   try {
-    await startLive({ request, signal: ctrl.signal, event, energy });
+    await startLive({ request, signal: ctrl.signal, event, energy, useCodex });
   } catch (e) {
     if (!ctrl.signal.aborted) notify(e.message);
   } finally {
@@ -944,7 +982,7 @@ function nativeCommand(event) {
   }
   if (event.action !== 'app' || modal.open) jumpBack();
   if (modal.open || event.action === 'focus' || task) return;
-  if (event.action === 'mic') voiceMenu();
+  if (event.action === 'mic') voiceInput();
   if (event.action === 'app') launchFromBar(event.value);
 }
 function launchFromBar(value) {
@@ -958,7 +996,7 @@ function controlFallback() {
   panel('Control computer');
   note('The Windows bar could not start. You can still use these controls here.');
   const input = el('input');
-  input.placeholder = 'Open Chrome, close Excel or type hello';
+  input.placeholder = 'Open Chrome or search YouTube for jazz';
   input.maxLength = 600;
   const run = () => {
     const v = input.value.trim();
@@ -974,7 +1012,7 @@ function controlFallback() {
   primary('Run command', run);
   row('mic', 'Voice input', 'Windows or Gemini Live', () => {
     close();
-    voiceMenu();
+    voiceInput();
   });
   input.focus();
 }
@@ -1044,8 +1082,22 @@ function updateBar() {
     icon(mic, mode);
   }
 }
+const bars = Array.from({ length: 15 }, () => el('i'));
+$('signal').append(...bars);
+const levels = new Array(8).fill(0);
 function energy(v) {
   orb.energy(v);
+  if (!task) levels.fill(0);
+  levels.pop();
+  levels.unshift(Math.min(1, v));
+  $('active').classList.toggle('listening', live);
+  if (orb.motionOn && task) {
+    bars.forEach((bar, i) => {
+      const distance = Math.abs(i - 7);
+      const height = 0.13 + levels[distance] * (0.87 - distance * 0.07);
+      bar.style.transform = 'scaleY(' + height + ')';
+    });
+  }
   if (barLoud !== v > 0.21) {
     barLoud = v > 0.21;
     publishFlags();
@@ -1114,7 +1166,7 @@ async function floatControls() {
       input.value = '';
       updateBar();
       if (!value) {
-        voiceMenu();
+        voiceInput();
         return;
       }
       // Explicit desktop commands use the local service.
@@ -1200,7 +1252,8 @@ const actions = {
   code,
   timer,
   cancelTimer,
-  mic: voiceMenu,
+  mic: voiceInput,
+  live: gemini,
   close,
   stop,
 };
@@ -1223,7 +1276,7 @@ function keys(e) {
   }
   if (e.code === 'Space' && !e.repeat && !e.target.closest('input,textarea,button')) {
     e.preventDefault();
-    voiceMenu();
+    voiceInput();
   }
 }
 document.addEventListener('click', click);
@@ -1256,6 +1309,10 @@ window.addEventListener('pagehide', () => {
 window.speechSynthesis?.getVoices();
 try {
   status = await request('status');
+  if (status.codex && !modal.open && !task && !items.length && provider === 'tools') {
+    setProvider('codex');
+  }
+  if (status.gemini) $('liveLabel').textContent = 'Gemini Live';
   setInterval(() => request('ping').catch(() => notify('Service stopped. Relaunch Aether.')), 45000);
 } catch {
   notify('Launch Aether from Start.cmd or node server.mjs.');

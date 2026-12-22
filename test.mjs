@@ -98,7 +98,7 @@ test('a child receives literal stdin and can be stopped', async () => {
   c.abort();
   await assert.rejects(p);
 });
-function fake(t) {
+function fake(t, useCodex = false) {
   let socket,
     closed = false;
   const packets = [],
@@ -120,6 +120,7 @@ function fake(t) {
     (e) => events.push(e),
     () => {},
     FakeSocket,
+    useCodex,
   );
   t.after(session.stop);
   socket.onopen();
@@ -266,7 +267,7 @@ test('native control requires explicit opening, one instance and four state flag
 });
 
 import { command } from './ui/apps.js';
-import { validName, validText, searchURL } from './actions.mjs';
+import { browserURL, validName, validText, searchURL } from './actions.mjs';
 test('route desktop instructions while preserving dictated words', () => {
   for (const [text, kind, value] of [
     ['Open Canva', 'open', 'Canva'],
@@ -308,6 +309,98 @@ test('voice tools separate close and dictation from launching an app', (t) => {
   session.respond('2', 'typed');
   assert.equal(packets.at(-1).toolResponse.functionResponses[0].name, 'type_text');
 });
+test('browser commands distinguish sites, video searches, Google and desktop operations', () => {
+  for (const [text, kind, value, chrome = false] of [
+    ['Search YouTube.com', 'visit', 'YouTube.com'],
+    ['Search YouTube dot com please', 'visit', 'YouTube dot com'],
+    ['Can you open You Tube?', 'visit', 'You Tube'],
+    ['Open Chrome and then search YouTube.com.', 'visit', 'YouTube.com', true],
+    ['Go to gmail.com', 'visit', 'gmail.com'],
+    ['Search YouTube for Lofi', 'youtube-search', 'Lofi'],
+    ['Search for C++ on YouTube in Chrome', 'youtube-search', 'C++', true],
+    ['Search on YouTube for हिंदी गाने', 'youtube-search', 'हिंदी गाने'],
+    ['Please search Google for red & blue', 'web-search', 'red & blue'],
+    ['Look up nearby parks', 'web-search', 'nearby parks'],
+    ['Search for example.com', 'web-search', 'example.com'],
+  ]) assert.deepEqual(command(text), { kind, value, chrome });
+  assert.deepEqual(command('Open Chrome'), { kind: 'open', value: 'Chrome' });
+  assert.deepEqual(command('Type search YouTube.com'), { kind: 'type-text', value: 'search YouTube.com' });
+  assert.equal(command('Explain how to search YouTube'), null);
+  assert.equal(command('Google Chrome'), null);
+});
+
+test('visits use known HTTPS hosts and searches encode one query', () => {
+  for (const name of ['YouTube', 'you tube dot com', 'www.youtube.com', 'https://youtube.com/'])
+    assert.equal(browserURL('visit', name), 'https://www.youtube.com/');
+  assert.equal(browserURL('visit', 'Gmail.com'), 'https://mail.google.com/');
+  assert.equal(browserURL('web-search', 'a & b#c'), 'https://www.google.com/search?q=a%20%26%20b%23c');
+  assert.equal(browserURL('youtube-search', 'C++'), 'https://www.youtube.com/results?search_query=C%2B%2B');
+  for (const value of ['youtube.com.example', 'https://youtube.com/watch', 'file:///C:/', 'localhost', null])
+    assert.throws(() => browserURL('visit', value));
+  for (const value of [' ', 'my password', 'a\nb', 'test@example.com', 'abc '.repeat(61), {}])
+    assert.throws(() => browserURL('web-search', value));
+  assert.throws(() => browserURL('other', 'hi'));
+});
+
+test('Live can open Chrome, browse, then ask Codex without another connection', (t) => {
+  const { emit, session, events, packets, closed } = fake(t, true);
+  const setup = packets[0].setup;
+  assert.match(setup.systemInstruction.parts[0].text, /Codex handles reasoning/);
+  assert(setup.tools[0].functionDeclarations.some((tool) => tool.name === 'browse'));
+  const call = (id, name, args) => emit({ toolCall: { functionCalls: [{ id, name, args }] } });
+  call('a', 'open_app', { app: 'Chrome' });
+  assert.deepEqual(events.at(-1), { id: 'a', app: 'Chrome' });
+  session.respond('a', 'Launch requested.');
+  call('b', 'browse', { command: 'Search YouTube.com' });
+  assert.deepEqual(events.at(-1), { id: 'b', browse: command('Search YouTube.com') });
+  session.respond('b', 'Asked Chrome to open YouTube.');
+  assert.equal(packets.at(-1).toolResponse.functionResponses[0].name, 'browse');
+  call('c', 'ask_codex', { question: 'Why is the sky blue?' });
+  assert.equal(events.at(-1).question, 'Why is the sky blue?');
+  session.respond('c', 'Declined.');
+  call('d', 'browse', { command: 'close Chrome' });
+  assert.equal(events.length, 3);
+  assert.equal(packets.at(-1).toolResponse.functionResponses[0].id, 'd');
+  assert(!closed());
+});
+
+test('paired Chrome and browse calls yield one cancellable action and two responses', (t) => {
+  const { emit, session, events, packets } = fake(t);
+  const calls = [
+    { id: 'app', name: 'open_app', args: { app: 'Google Chrome' } },
+    { id: 'web', name: 'browse', args: { command: 'search YouTube for Jazz' } },
+  ];
+  emit({ toolCall: { functionCalls: calls } });
+  assert.deepEqual(events, [{ id: 'web', browse: { kind: 'youtube-search', value: 'Jazz', chrome: true } }]);
+  session.respond('web', 'Requested.');
+  assert.deepEqual(packets.at(-1).toolResponse.functionResponses.map((f) => f.id), ['app', 'web']);
+  emit({ toolCall: { functionCalls: calls } });
+  emit({ toolCallCancellation: { ids: ['app'] } });
+  assert.deepEqual(events.at(-1), { cancel: 'web' });
+  session.respond('web', 'late');
+  assert.equal(packets.length, 2);
+});
+
+test('browser routes check the destination before invoking Windows', async (t) => {
+  const received = [];
+  const { post } = await client(t, {
+    desktopAction: async (action, value, signal, chrome) => {
+      received.push([action, value, chrome]);
+      return chrome ? 'chrome' : 'default';
+    },
+  });
+  assert.equal((await post('visit', { value: 'YouTube.com', chrome: true })).status, 200);
+  assert.equal((await post('youtube-search', { value: 'Jazz' })).status, 200);
+  assert.equal((await post('web-search', { value: 'A & B' })).status, 200);
+  assert.equal((await post('visit', { value: 'file:///C:/' })).status, 400);
+  assert.equal((await post('web-search', { value: 'unit-test-placeholder' })).status, 400);
+  assert.deepEqual(received, [
+    ['visit', 'YouTube.com', true],
+    ['youtube-search', 'Jazz', false],
+    ['web-search', 'A & B', false],
+  ]);
+});
+
 test('desktop actions reject unsafe payloads and do not leak configured keys', async (t) => {
   const received = [];
   const { post } = await client(t, {

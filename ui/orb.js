@@ -34,7 +34,7 @@ export function animate(canvas, welcome) {
   ];
   function paint(ms) {
     requestAnimationFrame(paint);
-    if (document.hidden) return;
+    if (document.hidden || (welcome.hidden && !force)) return;
     if (!force && (pause || ms - last < 32)) return;
     force = false;
     last = ms;
@@ -115,11 +115,12 @@ export function animate(canvas, welcome) {
     c.strokeStyle = spectrum;
     for (let i = 0; i < 144; i++) {
       const a = t * 0.04 + (i * tau) / 144,
-        rad = i % 12 ? 1.23 : 1.25;
+        beat = pause ? 0 : level * (0.5 + 0.5 * sin(12 * a - 9 * t)) ** 2,
+        rad = (i % 12 ? 1.23 : 1.25) + 0.13 * beat;
       c.beginPath();
       c.moveTo(1.214 * cos(a), 1.214 * sin(a));
       c.lineTo(rad * cos(a), rad * sin(a));
-      c.globalAlpha = i % 12 ? 0.27 : 0.68;
+      c.globalAlpha = i % 12 ? 0.27 + 0.58 * beat : 0.68;
       c.stroke();
     }
     c.globalAlpha = 0.18;
