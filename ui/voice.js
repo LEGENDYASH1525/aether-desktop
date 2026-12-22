@@ -1,4 +1,4 @@
-export async function startLive({ request, signal, event, energy }) {
+export async function startLive({ request, signal, event, energy, useCodex }) {
   const ctx = new AudioContext({ sampleRate: 16000 });
   let mic,
     stream,
@@ -7,6 +7,10 @@ export async function startLive({ request, signal, event, energy }) {
     ready = false,
     ended = false;
   const active = new Set();
+  const output = ctx.createAnalyser();
+  output.fftSize = 1024;
+  output.connect(ctx.destination);
+  const samples = new Float32Array(output.fftSize);
   function interrupt() {
     for (const source of active) source.stop();
     active.clear();
@@ -32,7 +36,7 @@ export async function startLive({ request, signal, event, energy }) {
     for (let i = 0; i < out.length; i++) out[i] = words[i] / 32768;
     const source = ctx.createBufferSource();
     source.buffer = buf;
-    source.connect(ctx.destination);
+    source.connect(output);
     active.add(source);
     source.onended = () => {
       active.delete(source);
@@ -41,7 +45,6 @@ export async function startLive({ request, signal, event, energy }) {
     cursor = Math.max(ctx.currentTime + 0.025, cursor);
     source.start(cursor);
     cursor += buf.duration;
-    energy(0.92);
   }
   try {
     await ctx.resume();
@@ -58,7 +61,11 @@ export async function startLive({ request, signal, event, energy }) {
     mic = new AudioWorkletNode(ctx, 'pcm-input');
     mic.port.onmessage = ({ data }) => {
       if (ended || !ready || backlog >= 4) return;
-      if (!active.size) energy(Math.sqrt(data.reduce((a, v) => a + v * v, 0) / 1600) / 3200);
+      if (active.size) output.getFloatTimeDomainData(samples);
+      const frame = active.size ? samples : data;
+      const rms = Math.sqrt(frame.reduce((sum, v) => sum + v * v, 0) / frame.length);
+      energy(active.size ? rms * 8 : rms / 3200);
+      if (!stream.getAudioTracks()[0].enabled) return;
       backlog++;
       request('audio', { data: btoa(String.fromCharCode(...new Uint8Array(data.buffer))) }, signal)
         .catch(() => {
@@ -66,7 +73,7 @@ export async function startLive({ request, signal, event, energy }) {
         })
         .finally(() => backlog--);
     };
-    const response = await request('live', { confirm: true }, signal, true);
+    const response = await request('live', { confirm: true, useCodex }, signal, true);
     let partial = '';
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     while (!signal.aborted) {
@@ -79,6 +86,7 @@ export async function startLive({ request, signal, event, energy }) {
         const p = JSON.parse(line);
         if (p.ready && !ready) {
           ready = true;
+          p.micTrack = stream.getAudioTracks()[0];
           input.connect(mic);
           mic.connect(ctx.destination);
         }

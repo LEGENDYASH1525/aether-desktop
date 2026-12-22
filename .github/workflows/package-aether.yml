@@ -1,0 +1,48 @@
+name: Package Aether for Windows
+on:
+  push:
+    branches: [codex/aether-browser-voice]
+    paths: [.github/workflows/package-aether.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Run tests
+        run: node --test test.mjs
+      - name: Build and verify the portable launcher
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'zig.zip'
+          $name = 'zig-windows-x86_64-0.13.0'
+          Invoke-WebRequest "https://ziglang.org/download/0.13.0/$name.zip" -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne 'd859994725ef9402381e557c60bb57497215682e355204d754ee3df75ee3c158') {
+            throw 'Zig download checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $env:RUNNER_TEMP
+          $env:ZIG = Join-Path $env:RUNNER_TEMP "$name/zig.exe"
+          node build-windows.mjs
+          if ($LASTEXITCODE -ne 0) { throw 'Windows build failed' }
+          Copy-Item -LiteralPath README.md, SECURITY.md, LICENSE -Destination dist
+          Get-Content dist/SHA256SUMS.txt | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Aether-0.2.3-Windows-x64
+          if-no-files-found: error
+          path: |
+            dist/Aether.exe
+            dist/SHA256SUMS.txt
+            dist/README.md
+            dist/SECURITY.md
+            dist/LICENSE

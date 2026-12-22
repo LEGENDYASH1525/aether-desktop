@@ -1,4 +1,4 @@
-import { windowsAction, validName, validText } from './actions.mjs';
+import { browserURL, windowsAction, validName, validText } from './actions.mjs';
 import { startBar } from './native-bar.mjs';
 import { AppCatalog } from './windows.mjs';
 import { pathToFileURL } from 'node:url';
@@ -39,6 +39,9 @@ const errors = {
   catalog: 'Unable to load Windows apps.',
   choose: 'Choose a trusted local EXE or JAR on this PC.',
   open: 'Windows could not start that app.',
+  visit: 'Could not open that site. Try “open YouTube”.',
+  'web-search': 'Try a short public Google search without links or private details.',
+  'youtube-search': 'Try a short public YouTube search without links or private details.',
   dictate: 'No speech recognized. Check the Windows speech language pack and microphone.',
   live: 'Voice connection unavailable. Check your Gemini key.',
 };
@@ -157,15 +160,20 @@ export function start({
         case 'choose':
           if (d.confirm !== true) return deny();
           return json(200, { item: await catalog.choose(signal) });
+        case 'visit':
+        case 'web-search':
+        case 'youtube-search':
         case 'search':
         case 'close-app':
         case 'type-text': {
-          if (!desktopAction || !(action === 'type-text' ? validText(d.value) : validName(d.value)))
-            return deny();
+          if (!desktopAction) return deny();
+          if (action === 'type-text' || action === 'close-app') {
+            if (!(action === 'type-text' ? validText(d.value) : validName(d.value))) return deny();
+          } else browserURL(action, d.value);
           if (busy) return json(409, { error: 'A task is still running.' });
           busy = true;
           try {
-            return json(200, { result: await desktopAction(action, d.value, signal) });
+            return json(200, { result: await desktopAction(action, d.value, signal, d.chrome === true) });
           } finally {
             busy = false;
           }
@@ -218,7 +226,7 @@ export function start({
           bar.update(d.flags);
           return json(200, { ok: true });
         case 'live': {
-          if (live || !key || !d.confirm) return deny();
+          if (live || !key || d.confirm !== true) return deny();
           res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
           res.flushHeaders();
           const session = serveVoice(
@@ -228,6 +236,8 @@ export function start({
               if (live === session) live = null;
               res.end();
             },
+            WebSocket,
+            d.useCodex === true && !!codexCommand(),
           );
           live = session;
           res.once('close', () => session.stop());

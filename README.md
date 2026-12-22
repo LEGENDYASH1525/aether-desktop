@@ -2,9 +2,27 @@
 
 # Aether Desktop
 
-A Windows-first desktop companion with a reactive light field, local commands and optional AI connections. Early preview **0.2.2** • MIT • zero npm runtime dependencies
+A Windows-first desktop companion with a reactive light field, local commands and optional AI connections. Early preview **0.2.3** • MIT • zero npm runtime dependencies
 
-Ask a question by voice, check the exact text before it goes to Codex, and decide whether Gemini can read the answer aloud. You can also use Aether offline for simple tasks.
+When the Codex CLI is detected, Aether selects it for questions. Gemini Live handles speech and requests desktop actions. You can review the question before sending it to Codex and choose whether Gemini may read back the answer. Simple commands work without either provider.
+
+### What's new in 0.2.3
+
+- Open YouTube and say **Now search for jazz** to stay on YouTube. You can also say **Open Chrome and go to YouTube and search for jazz**. Use **Search Google for jazz** for a web search. In chat, the destination appears above the message box before you send.
+- The home screen has both **Set a timer** and **Gemini Live**. In a call, say **Set a timer for five minutes** or **Cancel timer**. The timer runs in the open window even if you stop voice. A new timer replaces the existing one.
+- **Mute mic** pauses microphone input and keeps the call open for playback. **Unmute mic** resumes it. Use **Stop** to disconnect. A connected session may still incur charges while muted.
+
+### Try browser control from source
+
+1. Extract the source and run **Voice.cmd** with Node.js 24 or newer. Enter your Gemini API key in the masked prompt. To try typed commands without a key, use **Start.cmd**.
+2. Select **Gemini Live** and confirm the microphone connection. Say **Open Chrome** and wait for the launch response.
+3. Say **Search YouTube dot com**. Aether requests the YouTube homepage in Chrome. Then try **Search YouTube for piano lessons** or **Search for beginner guitar chords**.
+
+The same commands work in chat and the floating bar. You can also say **Open Chrome and search YouTube for jazz** in one request. After a successful Chrome launch request, Aether prefers Chrome until you switch sessions, start a new chat, open another recognized browser or request a successful Chrome close. It uses the Windows default browser when it cannot locate Chrome in a standard installation folder.
+
+Direct destinations include YouTube, Google, Google Maps, Gmail, GitHub, Wikipedia, Reddit and Spotify (say **open Spotify.com** to bypass the desktop app). For other sites use **search for example.com** to see Google results. Keep search terms public and at most 240 characters. Aether can request a page or results. It cannot verify page loads, click results or read the page.
+
+Check the launcher's title for version 0.2.3. Older EXEs contain their own copies of the source.
 
 ## Windows app
 
@@ -13,6 +31,9 @@ Ask a question by voice, check the exact text before it goes to Codex, and decid
 | Say or type | Expected action |
 | --- | --- |
 | Open Chrome | Ask Windows to launch the matching app directly. |
+| Search YouTube.com | Open the YouTube homepage. |
+| Search YouTube for jazz | Open video results in the preferred browser. |
+| Search for coffee shops in Chrome | Ask Chrome to open Google results. |
 | Open Canva | If there is no local match, search Google for Canva in the default browser. |
 | Close SKlauncher | Request a normal close of one matching window. Save dialogs remain under your control. |
 | Hi how are you, type this | Click the intended text field during the three-second countdown. Aether types one line without pressing Enter. |
@@ -23,7 +44,7 @@ Windows desktop commands run before the chat model when there is no attached scr
 ## Run from source on Windows
 
 1. Install [Node.js 24 LTS or newer](https://nodejs.org/). Use a current version of Edge, Chrome or Brave.
-2. [Download the source ZIP](https://github.com/LEGENDYASH1525/aether-desktop/archive/refs/heads/main.zip) and extract it. Review the launcher and source before running them.
+2. [Download the source ZIP](https://github.com/LEGENDYASH1525/aether-desktop/archive/refs/heads/codex/aether-browser-voice.zip) and extract it. Review the launcher and source before running them.
 3. Double-click **Start.cmd** in the extracted folder. Leave the console open. No API key, npm install or admin rights are required for local commands.
 4. Try **set a timer for 5 minutes**, **system info**, **open Notepad** or **what time is it?**. Open the top menu to switch providers.
 
@@ -36,7 +57,7 @@ Select **Control computer** in the header or under **Ctrl+K**. On Windows this o
 The EXE provides its own native Win32 bar. The source launcher uses Windows PowerShell and WPF. If the bar fails to start, the app offers controls inside the main window. If a managed PC blocks this feature, use **Ctrl+K → Launch an app**. Other platforms use browser Picture-in-Picture when available and close an oversized browser frame automatically.
 
 - Type **Chrome**, **open Microsoft Excel** or **SKlauncher** and press Enter. When a lookup has no local match, the search term goes to Google. Use only public application names.
-- Press the microphone with the field empty to choose a voice mode in Aether. For Gemini Live, supply a key at startup or use **Voice.cmd** from source. During a session, press the stop button or Esc to end it. Closing the floating bar during a live call also ends the call.
+- Press the microphone with the field empty to open Gemini Live confirmation when a key is configured, or the voice menu otherwise. For Gemini Live, supply a key at startup or use **Voice.cmd** from source. During a session, press the stop button or Esc to end it. Closing the floating bar during a live call also ends the call.
 - Select **Review in Aether** to return to a pending request. If the browser does not bring Aether forward, switch back with Alt+Tab. A single exact match opens immediately without a dialog. If a picker appears, selecting an app launches it immediately. Windows handles the request, so a successful handoff cannot verify a window actually appeared.
 
 ### Find an application
@@ -55,13 +76,13 @@ Aether does not grant administrator privileges or install software.
 | Windows dictation | Microphone → Windows dictation | Uses System.Speech with an installed recognition language and default microphone. Dictate one phrase, then edit and send it. |
 | Ollama | Run [Ollama](https://ollama.com/) with a downloaded model. Choose Local tools → Ollama. | Aether queries the server at `127.0.0.1:11434`. Use a local vision model for images. Check your Ollama cloud settings. |
 | Codex | Install the [official CLI](https://developers.openai.com/codex/cli/), run `codex login` outside the app, then restart Aether. | Review the prompt before it goes to Codex. Each question gets its own temporary working directory and read-only CLI session. No automatic project edits. |
-| Gemini Live | In Aether.exe or **Voice.cmd**, enter your own Gemini API key in the hidden local prompt. Select the microphone → Gemini Live → Connect. | Audio streams to Google for up to 15 minutes. Ask for a coding answer or ask to open a Windows application by name. Unique app matches open directly. Codex handoffs still ask for approval. |
+| Gemini Live | In Aether.exe or **Voice.cmd**, enter your own Gemini API key in the hidden local prompt. Select the microphone → Connect microphone. | Audio streams to Google for up to 15 minutes. With Codex selected, ask a question, launch a Windows application or request a browser search. Unique app matches open directly. Codex handoffs still ask for approval. |
 
 Online services may use a subscription allowance or incur charges. You need eligible accounts and service access. Keep keys out of chat, issues and source files. Aether never asks for your GitHub token.
 
 ### How to try the voice handoff
 
-1. With Codex configured and a Gemini Live session running, say “Ask Codex to write a JavaScript function that converts seconds to minutes.”
+1. With Codex selected and a Gemini Live session running, say “Write a JavaScript function that converts seconds to minutes.”
 2. Review Gemini’s proposed question. Declining keeps it out of Codex.
 3. If you approve, the text reply appears in Aether. A separate prompt lets you send the displayed excerpt to Google for a spoken summary. You can decline and keep reading locally.
 4. Press **Esc** or **Stop** to end the session. Nearby speech or a recognition mistake could launch an app. The microphone stays active during Codex confirmations until you stop it. Use headphones and avoid private conversations.
@@ -69,8 +90,8 @@ Online services may use a subscription allowance or incur charges. You need elig
 ### Screen and controls
 
 - **Capture screen** uses the browser picker for one frame. Capture stops immediately afterward. Select Codex or Ollama, enter a question, and review the JPEG preview before sending. Remove it with the × button to discard it.
-- **Space** opens voice options outside text fields. **Ctrl+K** opens tools. **Shift+Enter** adds a line. **Esc** stops the active request. Cancel timers separately.
-- The volume icon uses a local English speech synthesis voice if installed. The larger compact chat view uses Document Picture-in-Picture on supported browsers. Settings include three colors and a motion switch.
+- **Space** opens voice input outside text fields. **Ctrl+K** opens tools including Windows dictation and timers. **Shift+Enter** adds a line. **Esc** stops the active request. Cancel timers separately.
+- The volume icon uses a local English speech synthesis voice if installed. The larger compact chat view uses Document Picture-in-Picture on supported browsers. The waveform responds to incoming speech and playback. Settings include three colors and a motion switch.
 - History lives in memory until you reload or clear it. Only the current prompt and attachment are submitted for typed questions. Earlier messages are not automatically included. Voice sessions maintain their own live context.
 
 ## Development
@@ -83,7 +104,7 @@ node server.mjs
 The same commands work on Linux and macOS for the web interface. Windows dictation and the application launcher are Windows-specific. You can provide `GEMINI_API_KEY` through a local process environment on other platforms. Do not put it in a tracked file.
 
 - `native-bar.mjs` supplies the Windows control bar. The packaged launcher uses control.h, while the source version uses WPF.
-- `windows.mjs` handles app discovery and launching. `ui/apps.js` matches common aliases.
+- `windows.mjs` handles app discovery and launching. `ui/apps.js` matches commands and aliases. `actions.mjs` builds browser URLs from known hosts and encoded queries.
 - `server.mjs` serves a fixed set of UI files, checks local requests and routes provider calls.
 - `providers.mjs` contains the CLI adapter, Windows commands, Ollama client and Gemini Live WebSocket bridge.
 - `ui/` contains the canvas animation, controls, microphone worklet and audio playback.
