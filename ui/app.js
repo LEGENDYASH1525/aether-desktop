@@ -1,4 +1,4 @@
-import { searchApps, command, browserCommand, siteHost } from './apps.js';
+import { searchApps, command, browserCommand, siteHost, searchEngine } from './apps.js';
 import { animate } from './orb.js';
 import { startLive } from './voice.js';
 
@@ -54,12 +54,14 @@ history.replaceState(null, '', '/');
 if (token) sessionStorage.setItem('session', token);
 let status = {},
   preferChrome = false,
+  lastEngine = null,
   provider = 'tools',
   model = '',
   attachment = '',
   speech = false,
   task = null,
   live = false,
+  micTrack = null,
   liveId = null;
 let sessions = [[]],
   items = sessions[0],
@@ -150,9 +152,9 @@ function approval(title, description, label, preview = '', img = '') {
 }
 function showChat() {
   const visible = items.length > 0;
+  if ($('welcome').hidden !== visible) orb.refresh();
   $('welcome').hidden = visible;
   chat.hidden = !visible;
-  orb.refresh();
   chat.scrollTop = chat.scrollHeight;
 }
 function draw(m) {
@@ -204,7 +206,7 @@ function setProvider(p, id = '') {
     p === 'tools'
       ? 'Speak or type a command to get started.'
       : p === 'codex'
-        ? 'Codex for questions · desktop commands run locally.'
+        ? 'Ask Codex a question or give Aether a command.'
         : 'Connected to ' + id;
   close();
 }
@@ -293,6 +295,7 @@ function sessionsMenu() {
         stop();
         remove();
         preferChrome = false;
+        lastEngine = null;
         items = list;
         chat.replaceChildren();
         items.forEach(draw);
@@ -315,6 +318,7 @@ function sessionsMenu() {
 function reset() {
   stop();
   preferChrome = false;
+  lastEngine = null;
   remove();
   chat.replaceChildren();
   showChat();
@@ -354,7 +358,7 @@ function settings() {
 function help() {
   panel('Quick guide');
   note(
-    'Try “open Chrome”, then “search YouTube dot com”, “search YouTube for lofi” or “search for coffee shops”. Browser commands work in chat, voice and the floating bar. Use only public search terms.',
+    'Try “open Chrome”, then “search YouTube dot com” and “now search for lofi”. Say “search Google for coffee shops” to switch back. Browser commands work in chat, voice and the floating bar. Use only public search terms.',
   );
   note(
     'For broader questions, choose Codex or Ollama from the top menu. Only the current message and any attached preview are submitted. Include the relevant code in the prompt.',
@@ -506,6 +510,7 @@ async function launch(query = '', voice = null) {
   try {
     await request('open', { id: item.id }, voice?.ctrl.signal);
     if (canceled() || controller.signal.aborted) return 'Canceled.';
+    lastEngine = null;
     if (searchApps([item], 'Chrome').unique) preferChrome = true;
     else if (/^(?:Microsoft Edge|Edge|Brave(?: Browser)?|(?:Mozilla )?Firefox)$/i.test(item.name))
       preferChrome = false;
@@ -526,6 +531,7 @@ const reports = {
 };
 async function desktopCommand(cmd, voice = null) {
   if (cmd.kind === 'open') return launch(cmd.value, voice);
+  if (cmd.kind === 'follow-search') cmd = { ...cmd, kind: searchEngine(cmd, lastEngine) };
   const typing = cmd.kind === 'type-text';
   const browsing = ['visit', 'web-search', 'youtube-search'].includes(cmd.kind);
   const label = browsing ? 'Opening the browser…' : typing ? 'Choose a field…' : 'Looking for the app…';
@@ -553,9 +559,11 @@ async function desktopCommand(cmd, voice = null) {
         : cmd.kind === 'youtube-search' ? 'YouTube results' : 'Google results';
       result = 'Asked ' + browser + ' to open ' + where + '.';
       preferChrome = reply.result === 'chrome';
+      lastEngine = searchEngine(cmd);
     }
     if (reply.result === 'closed' && /^(?:google )?chrome(?: browser)?$/i.test(cmd.value))
       preferChrome = false;
+    if (reply.result === 'closed') lastEngine = null;
     if (typing && reply.result === 'blocked')
       result =
         'Click an editable field outside Aether, then try again. Password fields and terminals are blocked.';
@@ -569,7 +577,7 @@ async function desktopCommand(cmd, voice = null) {
     if (task === ctrl) stopTask();
     if (relay === ctrl) {
       relay = null;
-      if (live) running('Gemini Live · mic on');
+      if (live) running(liveStatus());
     }
   }
   if (!voice && !ctrl.signal.aborted) say(result);
@@ -672,6 +680,7 @@ async function local(text) {
 function remove() {
   attachment = '';
   $('attach').hidden = true;
+  resize();
   $('attach').querySelector('img').removeAttribute('src');
 }
 async function capture() {
@@ -692,6 +701,7 @@ async function capture() {
     if (!image.startsWith('data:image/jpeg')) throw Error();
     attachment = image;
     $('attach').hidden = false;
+    resize();
     $('attach').querySelector('img').src = image;
     box.focus();
     notify('Captured one frame. Review before sending.');
@@ -703,11 +713,30 @@ async function capture() {
 }
 function resize() {
   box.rows = Math.min(4, Math.max(1, box.value.split('\n').length));
+  const web = !task && !attachment && command(box.value);
+  const route = $('route');
+  route.hidden = !web || !['visit', 'youtube-search', 'web-search', 'follow-search'].includes(web.kind);
+  if (!route.hidden) {
+    const target = web.kind === 'visit' ? siteHost(web.value)
+      : searchEngine(web, lastEngine) === 'youtube-search' ? 'YouTube search' : 'Google search';
+    route.textContent = target + (web.chrome || preferChrome ? ' · Chrome preferred' : ' · Default browser');
+  }
   $('send').hidden = !box.value.trim() || !!task;
   $('mic').classList.toggle('small', !$('send').hidden);
-  orb.refresh();
+}
+function liveStatus() {
+  return micTrack?.enabled ? 'Gemini Live · mic on' : 'Gemini Live · mic muted';
+}
+function muteMic() {
+  if (!live || !micTrack) return;
+  micTrack.enabled = !micTrack.enabled;
+  energy(0);
+  running(liveId ? $('state').textContent : liveStatus());
 }
 function running(message) {
+  $('muteMic').hidden = !micTrack;
+  $('muteMic').textContent = micTrack?.enabled ? 'Mute mic' : 'Unmute mic';
+  $('active').classList.toggle('muted', !!micTrack && !micTrack.enabled);
   $('active').hidden = !message;
   $('state').textContent = message;
   const b = $('mic');
@@ -718,7 +747,7 @@ function running(message) {
     message ||
     {
       tools: 'Speak or type a command to get started.',
-      codex: 'Codex for questions · desktop commands run locally.',
+      codex: 'Ask Codex a question or give Aether a command.',
       ollama: 'Connected to ' + model,
     }[provider];
   energy(message ? 0.45 : 0);
@@ -738,6 +767,7 @@ function stop() {
   relay?.abort();
   relay = null;
   live = false;
+  micTrack = null;
   liveId = null;
   window.speechSynthesis?.cancel();
   running('');
@@ -834,6 +864,12 @@ function voiceMenu() {
 async function voiceApp(p, ctrl) {
   if (modal.open)
     return request('answer', { id: p.id, result: 'Another dialog is open.' }, ctrl.signal);
+  if (p.timer !== undefined) {
+    if (p.timer) startTimer(p.timer);
+    else cancelTimer();
+    const result = p.timer ? 'Timer set for ' + p.timer + ' seconds.' : 'Timer cleared.';
+    return request('answer', { id: p.id, result }, ctrl.signal);
+  }
   liveId = p.id;
   const cmd = p.browse || (p.dictation
     ? { kind: 'type-text', value: p.dictation }
@@ -882,7 +918,7 @@ async function handoff(p, ctrl) {
   if (liveId !== p.id || ctrl.signal.aborted) return;
   liveId = null;
   relay = null;
-  running('Gemini Live · mic on');
+  running(liveStatus());
   await request('answer', { id: p.id, result }, ctrl.signal);
 }
 async function gemini() {
@@ -911,7 +947,10 @@ async function gemini() {
   let user, assistant;
   function event(p) {
     if (ctrl.signal.aborted) return;
-    if (p.ready) running('Gemini Live · mic on');
+    if (p.ready) {
+      micTrack = p.micTrack;
+      running(liveStatus());
+    }
     if (p.lost) {
       stop();
       notify('Audio connection lost.');
@@ -931,9 +970,9 @@ async function gemini() {
       lookup?.abort();
       liveId = null;
       close();
-      running('Gemini Live · mic on');
+      running(liveStatus());
     }
-    if (p.browse || p.app || p.closeApp || p.dictation)
+    if (p.timer !== undefined || p.browse || p.app || p.closeApp || p.dictation)
       voiceApp(p, ctrl).catch(() => {
         if (!ctrl.signal.aborted) {
           stop();
@@ -1253,13 +1292,15 @@ const actions = {
   timer,
   cancelTimer,
   mic: voiceInput,
+  muteMic,
   live: gemini,
   close,
   stop,
 };
 function click(event) {
   const a = event.target.closest('[data-act]')?.dataset.act;
-  if (task && a && !['stop', 'mic', 'close', 'new', 'sound', 'mini', 'float'].includes(a))
+  if (task && a &&
+      !['stop', 'mic', 'muteMic', 'cancelTimer', 'close', 'new', 'sound', 'mini', 'float'].includes(a))
     return notify('Stop the active task first.');
   if (a && Object.hasOwn(actions, a)) actions[a]();
 }

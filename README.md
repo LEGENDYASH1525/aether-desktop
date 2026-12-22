@@ -2,9 +2,15 @@
 
 # Aether Desktop
 
-A Windows-first desktop companion with a reactive light field, local commands and optional AI connections. Early preview **0.2.2** • MIT • zero npm runtime dependencies
+A Windows-first desktop companion with a reactive light field, local commands and optional AI connections. Early preview **0.2.3** • MIT • zero npm runtime dependencies
 
 When the Codex CLI is detected, Aether selects it for questions. Gemini Live handles speech and requests desktop actions. You can review the question before sending it to Codex and choose whether Gemini may read back the answer. Simple commands work without either provider.
+
+### What's new in 0.2.3
+
+- Open YouTube and say **Now search for jazz** to stay on YouTube. You can also say **Open Chrome and go to YouTube and search for jazz**. Use **Search Google for jazz** for a web search. In chat, the destination appears above the message box before you send.
+- The home screen has both **Set a timer** and **Gemini Live**. In a call, say **Set a timer for five minutes** or **Cancel timer**. The timer runs in the open window even if you stop voice. A new timer replaces the existing one.
+- **Mute mic** pauses microphone input and keeps the call open for playback. **Unmute mic** resumes it. Use **Stop** to disconnect. A connected session may still incur charges while muted.
 
 ### Try browser control from source
 
@@ -16,7 +22,7 @@ The same commands work in chat and the floating bar. You can also say **Open Chr
 
 Direct destinations include YouTube, Google, Google Maps, Gmail, GitHub, Wikipedia, Reddit and Spotify (say **open Spotify.com** to bypass the desktop app). For other sites use **search for example.com** to see Google results. Keep search terms public and at most 240 characters. Aether can request a page or results. It cannot verify page loads, click results or read the page.
 
-Previously downloaded EXEs contain an older copy of the source. Use the scripts above or rebuild the launcher to get these changes.
+Check the launcher's title for version 0.2.3. Older EXEs contain their own copies of the source.
 
 ## Windows app
 
@@ -38,7 +44,7 @@ Windows desktop commands run before the chat model when there is no attached scr
 ## Run from source on Windows
 
 1. Install [Node.js 24 LTS or newer](https://nodejs.org/). Use a current version of Edge, Chrome or Brave.
-2. [Download the source ZIP](https://github.com/LEGENDYASH1525/aether-desktop/archive/refs/heads/main.zip) and extract it. Review the launcher and source before running them.
+2. [Download the source ZIP](https://github.com/LEGENDYASH1525/aether-desktop/archive/refs/heads/codex/aether-browser-voice.zip) and extract it. Review the launcher and source before running them.
 3. Double-click **Start.cmd** in the extracted folder. Leave the console open. No API key, npm install or admin rights are required for local commands.
 4. Try **set a timer for 5 minutes**, **system info**, **open Notepad** or **what time is it?**. Open the top menu to switch providers.
 

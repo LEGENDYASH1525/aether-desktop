@@ -266,7 +266,7 @@ test('native control requires explicit opening, one instance and four state flag
   }
 });
 
-import { command } from './ui/apps.js';
+import { command, searchEngine } from './ui/apps.js';
 import { browserURL, validName, validText, searchURL } from './actions.mjs';
 test('route desktop instructions while preserving dictated words', () => {
   for (const [text, kind, value] of [
@@ -327,6 +327,40 @@ test('browser commands distinguish sites, video searches, Google and desktop ope
   assert.deepEqual(command('Type search YouTube.com'), { kind: 'type-text', value: 'search YouTube.com' });
   assert.equal(command('Explain how to search YouTube'), null);
   assert.equal(command('Google Chrome'), null);
+});
+
+test('follow-ups remember a destination and explicit searches take precedence', () => {
+  const youtube = searchEngine(command('open YouTube'));
+  assert.equal(youtube, 'youtube-search');
+  for (const phrase of ['now search for jazz', 'Search there for jazz', 'look up jazz there']) {
+    const cmd = command(phrase);
+    assert.equal(searchEngine(cmd, youtube), 'youtube-search');
+    assert.equal(cmd.value, 'jazz');
+    assert.equal(searchEngine(cmd, null), 'web-search');
+  }
+  assert.equal(searchEngine(command('now search Google for jazz'), youtube), 'web-search');
+  assert.equal(searchEngine(command('search for jazz'), youtube), 'web-search');
+  assert.deepEqual(command('Open Chrome and go to YouTube and search for Jazz'), {
+    kind: 'youtube-search', value: 'Jazz', chrome: true,
+  });
+  assert.equal(command('type now search for jazz').kind, 'type-text');
+  assert.equal(command('How do I search there for music?'), null);
+});
+
+test('live timers accept whole seconds, cancellation and no unbounded values', (t) => {
+  const { emit, events, session, closed, packets } = fake(t, true);
+  const timer = (seconds) => emit({
+    toolCall: { functionCalls: [{ name: 'set_timer', id: 'clock', args: { seconds } }] },
+  });
+  for (const seconds of [30, 86400, 0]) {
+    timer(seconds);
+    assert.deepEqual(events.at(-1), { id: 'clock', timer: seconds });
+    session.respond('clock', 'Done');
+  }
+  for (const bad of [1.5, -1, 86401, '10', null]) timer(bad);
+  assert.equal(events.length, 3);
+  assert.equal(packets.length, 9);
+  assert(!closed());
 });
 
 test('visits use known HTTPS hosts and searches encode one query', () => {

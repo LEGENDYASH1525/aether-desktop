@@ -32,9 +32,20 @@ export function animate(canvas, welcome) {
     ['#fc9a4c', '#ffd391', '#ff797e', '#eb5096', '#f38de8', '#fea6aa'],
     ['#a78fff', '#718dfc', '#76d3ff', '#39bce7', '#42fad0', '#99fdb7'],
   ];
-  function paint(ms) {
+  let scheduled = false;
+  function schedule() {
+    if (scheduled || document.hidden) return;
+    scheduled = true;
     requestAnimationFrame(paint);
-    if (document.hidden || (welcome.hidden && !force)) return;
+  }
+  function refresh() {
+    force = true;
+    schedule();
+  }
+  function paint(ms) {
+    scheduled = false;
+    if (document.hidden) return;
+    if (!pause && !welcome.hidden) schedule();
     if (!force && (pause || ms - last < 32)) return;
     force = false;
     last = ms;
@@ -190,25 +201,26 @@ export function animate(canvas, welcome) {
     c.restore();
     c.globalAlpha = 1;
   }
-  new ResizeObserver(() => (force = true)).observe(canvas);
-  requestAnimationFrame(paint);
+  const observer = new ResizeObserver(refresh);
+  observer.observe(canvas);
+  observer.observe(welcome);
+  document.addEventListener('visibilitychange', refresh);
+  schedule();
   return {
     energy(v) {
       energy = Math.min(1, v);
     },
-    refresh() {
-      force = true;
-    },
+    refresh,
     motion(v) {
       pause = !v;
-      force = true;
+      refresh();
     },
     get motionOn() {
       return !pause;
     },
     color(n) {
       hue = n;
-      force = true;
+      refresh();
     },
     get palette() {
       return hue;

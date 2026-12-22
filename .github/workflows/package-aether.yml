@@ -38,7 +38,7 @@ jobs:
           Get-Content dist/SHA256SUMS.txt | Out-File -Append $env:GITHUB_STEP_SUMMARY
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: Aether-0.2.2-Windows-x64-Browser-Voice
+          name: Aether-0.2.3-Windows-x64
           if-no-files-found: error
           path: |
             dist/Aether.exe

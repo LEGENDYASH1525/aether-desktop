@@ -65,6 +65,7 @@ export async function startLive({ request, signal, event, energy, useCodex }) {
       const frame = active.size ? samples : data;
       const rms = Math.sqrt(frame.reduce((sum, v) => sum + v * v, 0) / frame.length);
       energy(active.size ? rms * 8 : rms / 3200);
+      if (!stream.getAudioTracks()[0].enabled) return;
       backlog++;
       request('audio', { data: btoa(String.fromCharCode(...new Uint8Array(data.buffer))) }, signal)
         .catch(() => {
@@ -85,6 +86,7 @@ export async function startLive({ request, signal, event, energy, useCodex }) {
         const p = JSON.parse(line);
         if (p.ready && !ready) {
           ready = true;
+          p.micTrack = stream.getAudioTracks()[0];
           input.connect(mic);
           mic.connect(ctx.destination);
         }

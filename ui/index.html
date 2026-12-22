@@ -54,6 +54,7 @@
           <p id="sub">Speak or type a command to get started.</p>
           <div class="chips">
             <button data-act="screen"><span data-i="monitor"></span>Capture screen</button>
+            <button data-act="timer"><span data-i="timer"></span>Set a timer</button>
             <button data-act="live"><span data-i="mic"></span><span id="liveLabel">Set up voice</span></button>
             <button data-act="code"><span data-i="code"></span>Ask Codex</button>
           </div>
@@ -63,19 +64,22 @@
       <section class="dock">
         <div id="active" hidden>
           <div id="signal" aria-hidden="true"></div>
-          <span id="state" role="status"></span><button data-act="stop">Stop</button>
+          <span id="state" role="status"></span>
+          <button id="muteMic" data-act="muteMic" hidden>Mute mic</button>
+          <button data-act="stop">Stop</button>
         </div>
         <div id="attach" hidden>
           <img alt="Selected screenshot" /><span>Local preview</span
           ><button data-act="remove" title="Remove capture" data-i="x"></button>
         </div>
+        <div id="route" hidden></div>
         <form id="compose">
           <button type="button" data-act="tools" data-i="plus" class="add" title="Add tools"></button>
           <textarea
             aria-label="Message Aether"
             rows="1"
             id="prompt"
-            placeholder="Ask a question or search YouTube…"
+            placeholder="Ask or search YouTube…"
             autocomplete="off"
             spellcheck="false"
             maxlength="12000"

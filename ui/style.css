@@ -258,7 +258,58 @@ h1 {
   color: #d4aeff;
 }
 .chips button:nth-child(3) svg {
+  color: #80e5d2;
+}
+.chips button:nth-child(4) svg {
   color: #ffaead;
+}
+.chips [data-act='live'] {
+  background: linear-gradient(110deg, #173037, #162431);
+  border-color: #89ddce38;
+}
+#route {
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 9px;
+  padding: 5px 13px;
+  color: #9cf1dc;
+  background: #13232d;
+  border: 1px solid #76dbc137;
+  border-radius: 18px;
+  font-size: 13px;
+  animation: rise 180ms ease-out;
+}
+#active #muteMic {
+  padding-inline: 10px;
+  color: #95f1dd;
+  background: #76e6cc11;
+  border-color: #76e6cc44;
+}
+#active.muted #muteMic {
+  color: #ffe5ab;
+  border-color: #ffda8059;
+  background: #ffbc6212;
+}
+#active.muted #signal {
+  color: #f1c77a;
+}
+@media (max-width: 560px) {
+  #welcome .chips {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-width: 340px;
+    margin: 14px auto 0;
+  }
+  #welcome .chips button {
+    display: flex;
+    padding: 9px 4px;
+    min-width: 0;
+  }
+  #active {
+    padding-inline: 9px;
+    gap: 6px;
+  }
+  #active #signal { display: none; }
 }
 .dock {
   margin: 0 auto;
@@ -439,10 +490,12 @@ em {
 #active {
   height: auto;
   min-height: 40px;
+  flex-wrap: wrap;
+  justify-content: center;
   padding-block: 3px;
 }
-#state { line-height: 1.3; }
-#active:not([hidden]) + #attach + #compose {
+#state { line-height: 1.3; flex: 1 1 auto; min-width: 0; }
+#active:not([hidden]) ~ #compose {
   box-shadow: 0 0 34px #9973ff24;
 }
 .msg,
@@ -725,7 +778,7 @@ h2 {
   }
 }
 @media (max-height: 480px) {
-  .chips,
+  #welcome .chips,
   .hints,
   #sub {
     display: none;

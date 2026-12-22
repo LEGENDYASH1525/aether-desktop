@@ -60,10 +60,18 @@ export function browserCommand(text) {
     .replace(/^(?:(?:can|could|would) you )?(?:please )?/i, '')
     .replace(/[.!?]+$/, '')
     .replace(/,? please$/i, '').trim();
+  const follow = /^now (?:search|look up) /i.test(s);
+  if (follow) s = s.slice(4);
   const prefix = /^(?:open|launch|start) (?:google )?chrome\b(?:,?\s+(?:and then |and |then )?|,\s*)/i;
   const suffix = /\s+(?:in|on|using) (?:google )?chrome$/i;
   const chrome = prefix.test(s) || suffix.test(s);
   s = s.replace(prefix, '').replace(suffix, '').trim();
+  const chain = s.match(/^(?:open|go to|visit) (you\s?tube|google)(?:\.com| dot com)?,?\s+(?:and then |and |then )?search(?: for)?\s+(.+)$/i);
+  if (chain) return {
+    kind: /^google$/i.test(chain[1]) ? 'web-search' : 'youtube-search',
+    value: chain[2].trim(),
+    chrome,
+  };
   const search = s.match(/^(?:search(?: the web)?|look up|google(?! chrome\b))\s+(?:for\s+)?(.+)$/i);
   const open = s.match(/^(?:open|visit|go to|navigate to|launch)\s+(.+)$/i);
   let value = (search?.[1] || open?.[1] || s).trim();
@@ -73,10 +81,21 @@ export function browserCommand(text) {
     kind = 'visit';
   } else if (search) {
     const video = value.match(/^(?:(?:on )?you\s?tube(?:\.com)?\s+(?:for\s+)?(.+)|(.+?)\s+on\s+you\s?tube(?:\.com)?)$/i);
-    kind = video ? 'youtube-search' : 'web-search';
-    value = (video?.[1] || video?.[2] || value.replace(/^google for |^on google for | on google$/i, '')).trim();
+    const google = /^google |^(?:search|look up) (?:on )?google for | on google$/i.test(s);
+    const there = /^there for | there$/i.test(value);
+    kind = video ? 'youtube-search' : !google && (follow || there) ? 'follow-search' : 'web-search';
+    value = (video?.[1] || video?.[2] || value
+      .replace(/^google for |^on google for | on google$/i, '')
+      .replace(/^there for | there$/i, '')).trim();
   } else return null;
   return { kind, value, chrome };
+}
+
+// Only the destination carries over to a follow-up, never the previous query.
+export function searchEngine(cmd, last) {
+  if (cmd.kind === 'follow-search') return last || 'web-search';
+  if (cmd.kind === 'visit') return siteHost(cmd.value) === 'www.youtube.com' ? 'youtube-search' : 'web-search';
+  return cmd.kind;
 }
 
 // Only route explicit desktop commands. Preserve capitalization and punctuation in dictation.
