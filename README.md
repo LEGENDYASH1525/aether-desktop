@@ -2,13 +2,22 @@
 
 # Aether Desktop
 
-A Windows-first desktop companion with a reactive light field, local commands and optional AI connections. Early preview **0.2.2** • MIT • zero npm runtime dependencies
+A Windows-first desktop companion with a reactive light field, local commands and optional AI connections. Early preview **0.2.3** • MIT • zero npm runtime dependencies
 
 Ask a question by voice, check the exact text before it goes to Codex, and decide whether Gemini can read the answer aloud. You can also use Aether offline for simple tasks.
 
 ## Windows app
 
-**Aether.exe** is an unsigned portable Windows x64 launcher. It uses your installed Node.js 24+ and Edge, Chrome or Brave. Open it, leave the masked field empty for local use or supply a Gemini API key for voice, and click **Open Aether**. The app extracts its own files to a separate temporary folder, runs without a console and attempts to clean up when the local service exits. The source ZIP contains the build instructions and code. No keys are included.
+**Aether.exe** is an unsigned portable Windows x64 launcher. It uses your installed Node.js 24+ and Edge, Chrome or Brave. For local tools, leave the masked field empty and the checkbox off, then click **Open Aether**. The app extracts its own files to a separate temporary folder, runs without a console and attempts to clean up when the local service exits. The source ZIP contains the build instructions and code. No keys are included.
+
+### Remember your Gemini key
+
+In **Aether.exe**, enter your key once, check **Remember key on this PC**, and click **Open Aether**. The Windows launcher saves the key in Windows Credential Manager for your Windows account on this PC. The next time you see **Saved key ready**, leave the field blank and click **Open Aether**. The saved value is never prefilled into the text box.
+
+- To replace the saved key, type the new one and keep the checkbox checked.
+- To use local tools or a temporary key for one launch, uncheck the box. Your stored key is unchanged.
+- To remove the local copy, click **Forget key**. Close prior sessions first. This action does not revoke the key at Google.
+- The source launcher **Voice.cmd** continues to request a key for each session.
 
 | Say or type | Expected action |
 | --- | --- |

@@ -77,6 +77,7 @@ run(zig, [
   'Aether.exe',
   '-Wl,--subsystem,windows',
   '-luser32',
+  '-ladvapi32',
   '-lole32',
   '-lgdi32',
   '-lcrypt32',

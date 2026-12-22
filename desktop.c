@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <objbase.h>
+#include <wincred.h>
 #include <strsafe.h>
 #include "assets.h"
 
@@ -11,17 +12,79 @@ static WCHAR root[MAX_PATH];
 static HINSTANCE instance;
 #include "control.h"
 
+static WCHAR target[] = L"AetherDesktop/Gemini";
+static BOOL saved = FALSE;
+
+// No secret is prefilled into the edit control. Fetch it only on launch.
+static BOOL readSaved(BOOL load) {
+    PCREDENTIALW c = NULL;
+    if (!CredReadW(target, CRED_TYPE_GENERIC, 0, &c)) return FALSE;
+    DWORD n = c->CredentialBlobSize;
+    BOOL ok = c->CredentialBlob && n && n < sizeof key && n % sizeof(WCHAR) == 0;
+    if (load && ok) {
+        CopyMemory(key, c->CredentialBlob, n);
+        key[n/sizeof(WCHAR)] = 0;
+        ok = (size_t)lstrlenW(key) * sizeof(WCHAR) == n;
+        if (!ok) SecureZeroMemory(key, sizeof key);
+    }
+    if (c->CredentialBlob) SecureZeroMemory(c->CredentialBlob, n);
+    CredFree(c);
+    return ok;
+}
+
+static BOOL writeSaved(void) {
+    CREDENTIALW c = {0};
+    c.Type = CRED_TYPE_GENERIC;
+    c.TargetName = target;
+    c.UserName = L"Gemini";
+    c.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    c.CredentialBlob = (LPBYTE)key;
+    c.CredentialBlobSize = (DWORD)(lstrlenW(key) * sizeof(WCHAR));
+    return c.CredentialBlobSize && CredWriteW(&c, 0);
+}
+
+static void showOptions(HWND dlg) {
+    CheckDlgButton(dlg, 201, saved ? BST_CHECKED : BST_UNCHECKED);
+    EnableWindow(GetDlgItem(dlg, 202), saved);
+    SetDlgItemTextW(dlg, 403, saved ?
+        L"Saved key ready. Leave blank to reuse it, or enter a new key to replace it." :
+        L"Leave blank for local tools. Save only on a Windows account you trust.");
+}
+
 static INT_PTR CALLBACK setup(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     (void)l;
     switch (msg) {
     case WM_INITDIALOG:
+        saved = readSaved(FALSE);
+        showOptions(dlg);
         SendDlgItemMessageW(dlg, 200, EM_SETLIMITTEXT, ARRAYSIZE(key)-1, 0);
         SendMessageW(dlg, WM_SETICON, ICON_SMALL,
                      (LPARAM)LoadIconW(instance, MAKEINTRESOURCEW(1)));
         return TRUE;
     case WM_COMMAND:
+        if (LOWORD(w) == 202 && saved) {
+            if (!CredDeleteW(target, CRED_TYPE_GENERIC, 0) && GetLastError()!=ERROR_NOT_FOUND) {
+                MessageBoxW(dlg,L"Windows could not delete the saved key.",L"Aether",MB_ICONERROR);
+                return TRUE;
+            }
+            saved = FALSE;
+            SetDlgItemTextW(dlg,200,L"");
+            showOptions(dlg);
+            return TRUE;
+        }
         if (LOWORD(w) == IDOK) {
+            BOOL remember = IsDlgButtonChecked(dlg,201)==BST_CHECKED;
             GetDlgItemTextW(dlg, 200, key, ARRAYSIZE(key));
+            if (remember && key[0]) {
+                if (!writeSaved()) {
+                    SecureZeroMemory(key,sizeof key);
+                    MessageBoxW(dlg,L"Windows could not save this key. Uncheck Remember to use it once.",L"Aether",MB_ICONWARNING);
+                    return TRUE;
+                }
+            } else if (remember && saved && !readSaved(TRUE)) {
+                MessageBoxW(dlg,L"Cannot read the saved key. Enter it again or uncheck Remember.",L"Aether",MB_ICONWARNING);
+                return TRUE;
+            }
             SetDlgItemTextW(dlg, 200, L"");
             EndDialog(dlg, IDOK);
             return TRUE;
