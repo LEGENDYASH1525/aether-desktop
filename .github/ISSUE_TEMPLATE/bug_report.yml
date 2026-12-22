@@ -1,0 +1,45 @@
+name: Bug report
+description: Report a reproducible problem with Aether Desktop.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Omit keys, private launch links, personal paths, recordings and raw logs.
+        For security concerns follow [private reporting instructions](https://github.com/LEGENDYASH1525/aether-desktop/blob/main/SECURITY.md#reporting-a-problem).
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment
+      description: Include the Aether version or commit, OS, browser, Node version and launcher.
+      placeholder: "0.2.2, Windows 11 x64, Edge, Node 24, Start.cmd"
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Where did it happen?
+      options:
+        - Startup or control bar
+        - Local commands
+        - Windows dictation
+        - Gemini Live
+        - Codex
+        - Ollama
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from launch. Use sample text and include how often this happens.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect and what happened instead?
+      description: Include a redacted error message if useful.
+    validations:
+      required: true

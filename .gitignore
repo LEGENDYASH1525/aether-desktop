@@ -40,3 +40,14 @@ node_modules/
 !/control.h
 !/build-windows.mjs
 dist/
+
+# Reviewed project documentation and automation
+!/CONTRIBUTING.md
+!/RELEASE.md
+!/.github/
+!/.github/workflows/
+!/.github/workflows/ci.yml
+!/.github/workflows/package-aether.yml
+!/.github/ISSUE_TEMPLATE/
+!/.github/ISSUE_TEMPLATE/bug_report.yml
+!/.github/ISSUE_TEMPLATE/feature_request.yml
