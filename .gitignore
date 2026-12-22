@@ -12,6 +12,7 @@
 !/ui/index.html
 !/server.mjs
 !/windows.mjs
+!/native-bar.mjs
 !/providers.mjs
 !/test.mjs
 !/package.json
@@ -33,3 +34,9 @@
 *.sqlite*
 node_modules/
 .secrets/
+!/actions.mjs
+!/desktop.c
+!/desktop.rc
+!/control.h
+!/build-windows.mjs
+dist/

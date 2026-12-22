@@ -1,3 +1,5 @@
+import { windowsAction, validName, validText } from './actions.mjs';
+import { startBar } from './native-bar.mjs';
 import { AppCatalog } from './windows.mjs';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
@@ -41,9 +43,17 @@ const errors = {
   live: 'Voice connection unavailable. Check your Gemini key.',
 };
 
-export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession } = {}) {
+export function start({
+  key = '',
+  onLaunch = () => {},
+  serveVoice = liveSession,
+  desktopAction = win ? windowsAction : null,
+  serveBar = win ? startBar : null,
+} = {}) {
   const catalog = new AppCatalog();
   const token = randomBytes(32).toString('hex');
+  let bar = null;
+  let exitTimer;
   let origin,
     live,
     last = Date.now(),
@@ -104,7 +114,7 @@ export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession 
       if (!d || typeof d !== 'object') return deny();
       // A last check for a few common pasted credentials. Never log rejected text.
       if (
-        [d.prompt, d.result].some(
+        [d.prompt, d.result, d.value].some(
           (x) =>
             typeof x === 'string' &&
             ((key && x.includes(key)) ||
@@ -115,9 +125,23 @@ export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession 
       )
         return json(400, { error: 'Possible credential detected. Remove secrets and try again.' });
       switch (action) {
+        case 'depart':
+          if (process.argv[2] === '--desktop') {
+            clearTimeout(exitTimer);
+            exitTimer = setTimeout(() => {
+              bar?.close();
+              live?.stop();
+              server.close();
+              server.closeAllConnections();
+            }, 5000);
+          }
+          return json(200, { ok: true });
         case 'status':
+          clearTimeout(exitTimer);
           return json(200, {
             win,
+            desktop: process.argv[2] === '--desktop',
+            nativeBar: !!serveBar,
             platform: platform(),
             codex: !!codexCommand(),
             gemini: !!key,
@@ -133,8 +157,21 @@ export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession 
         case 'choose':
           if (d.confirm !== true) return deny();
           return json(200, { item: await catalog.choose(signal) });
+        case 'search':
+        case 'close-app':
+        case 'type-text': {
+          if (!desktopAction || !(action === 'type-text' ? validText(d.value) : validName(d.value)))
+            return deny();
+          if (busy) return json(409, { error: 'A task is still running.' });
+          busy = true;
+          try {
+            return json(200, { result: await desktopAction(action, d.value, signal) });
+          } finally {
+            busy = false;
+          }
+        }
         case 'open':
-          if (!catalog.has(d.id) || d.confirm !== true) return deny();
+          if (!catalog.has(d.id)) return deny();
           return json(200, await catalog.open(d.id));
         case 'dictate':
         case 'ollama':
@@ -161,6 +198,25 @@ export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession 
             busy = false;
           }
         }
+        case 'bar': {
+          if (!serveBar || bar || d.confirm !== true) return deny();
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.flushHeaders();
+          const panel = serveBar(
+            (e) => res.write(JSON.stringify(e) + '\n'),
+            () => {
+              if (bar === panel) bar = null;
+              res.end();
+            },
+          );
+          bar = panel;
+          res.once('close', () => panel.close());
+          return;
+        }
+        case 'bar-state':
+          if (!bar || typeof d.flags !== 'string' || !/^[01]{4}$/.test(d.flags)) return deny();
+          bar.update(d.flags);
+          return json(200, { ok: true });
         case 'live': {
           if (live || !key || !d.confirm) return deny();
           res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
@@ -202,6 +258,7 @@ export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession 
   idle.unref();
   server.on('close', () => {
     clearInterval(idle);
+    bar?.close();
     live?.stop();
   });
   return server.listen(0, '127.0.0.1', () => {
@@ -211,21 +268,26 @@ export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession 
 }
 
 function launch(url) {
-  const fallback = () => console.log('Private launch link (do not share):\n' + url);
+  const fallback = () => {
+    if (process.argv[2] === '--desktop') process.exit(1);
+    console.log('Private launch link (do not share):\n' + url);
+  };
   if (process.argv.includes('--no-open')) return fallback();
   let exe = platform() === 'darwin' ? '/usr/bin/open' : 'xdg-open',
     args = [url];
   if (win) {
-    const files = ['ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'].flatMap((k) =>
-      ['Microsoft/Edge', 'Google/Chrome', 'BraveSoftware/Brave-Browser'].map((dir, i) =>
-        join(
-          process.env[k] || '',
-          '' + dir,
-          'Application',
-          ['msedge.exe', 'chrome.exe', 'brave.exe'][i],
+    const files = ['ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA']
+      .filter((k) => process.env[k])
+      .flatMap((k) =>
+        ['Microsoft/Edge', 'Google/Chrome', 'BraveSoftware/Brave-Browser'].map((dir, i) =>
+          join(
+            process.env[k] || '',
+            '' + dir,
+            'Application',
+            ['msedge.exe', 'chrome.exe', 'brave.exe'][i],
+          ),
         ),
-      ),
-    );
+      );
     exe = files.find((x) => existsSync(x));
     if (!exe) return fallback();
     args = ['--app=' + url, '--window-size=1220,820'];

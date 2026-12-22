@@ -28,3 +28,17 @@ export function searchApps(entries, query) {
   }
   return { matches: [...exact, ...partial], unique: exact.length === 1 ? exact[0] : null };
 }
+
+// Only route explicit desktop commands. Preserve capitalization and punctuation in dictation.
+export function command(text) {
+  const s = text.trim();
+  const typed =
+    s.match(/^(?:please )?type(?: this(?: text)?)?(?:\s*[:,]\s*|\s+)(.+)$/i) ||
+    s.match(/^(.+?)[, ]+type this[.!?]?$/i);
+  if (typed) return { kind: 'type-text', value: typed[1].trim().replace(/^["“](.*)["”]$/, '$1') };
+  const match = s.match(
+    /^(?:please )?(open|start|launch|close|quit|exit)\s+(?:the )?(.+?)(?: on my (?:pc|computer))?(?: please)?[.!?]*$/i,
+  );
+  if (!match || /\btimer\b/i.test(match[2])) return null;
+  return { kind: /^(?:open|launch|start)$/i.test(match[1]) ? 'open' : 'close-app', value: match[2] };
+}

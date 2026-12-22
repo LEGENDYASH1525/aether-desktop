@@ -767,7 +767,7 @@ h2 {
   padding: 4px;
 }
 .control-bar {
-  width: min(100%, 510px);
+  width: min(100%, 240px);
   padding: 4px 6px;
   min-height: 46px;
   gap: 4px;
@@ -909,4 +909,22 @@ h2 {
   .working.loud .meter {
     transform: none;
   }
+}
+
+.float-body .control-bar {
+  min-height: 36px;
+  height: 36px;
+  padding: 0 4px;
+  gap: 3px;
+}
+.float-body .control-bar button {
+  height: 28px;
+  min-width: 28px;
+}
+.float-body .control-bar input {
+  font-size: 12px;
+}
+.float-body .control-bar svg {
+  height: 16px;
+  width: 16px;
 }

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { start } from './server.mjs';
 import { codexArgs, childEnv, liveSession, runProcess } from './providers.mjs';
 
-async function client(t) {
+async function client(t, options = {}) {
   const url = await new Promise((resolve) => {
-    const server = start({ key: 'unit-test-placeholder', onLaunch: resolve });
+    const server = start({ key: 'unit-test-placeholder', onLaunch: resolve, ...options });
     t.after(() => {
       server.close();
       server.closeAllConnections();
@@ -212,4 +212,122 @@ test('voice passes app names for local review without sending an installation li
   });
   assert.equal(events.length, 1);
   assert.equal(packets.at(-1).toolResponse.functionResponses[0].id, 'y');
+});
+
+import { parseEvent, barScript } from './native-bar.mjs';
+test('Windows control surface has a fixed borderless 240 by 36 frame', () => {
+  assert.match(barScript, /Width='240' Height='36' WindowStyle='None'/);
+  assert.match(barScript, /ResizeMode='NoResize'/);
+  assert.match(barScript, /Topmost='True'/);
+  assert.match(barScript, /DragMove\(\)/);
+});
+test('native input accepts only a limited event protocol and short app names', () => {
+  for (const action of ['ready', 'stop', 'focus', 'mic'])
+    assert.deepEqual(parseEvent(action), { action });
+  const app = (s) => 'app:' + Buffer.from(s).toString('base64');
+  assert.deepEqual(parseEvent(app('Open Chrome')), { action: 'app', value: 'Open Chrome' });
+  for (const invalid of [
+    'open',
+    'approve',
+    'approve:true',
+    app('x'.repeat(141)),
+    app('two\nlines'),
+    'app:$$$',
+  ])
+    assert.equal(parseEvent(invalid), null);
+});
+test('native control requires explicit opening, one instance and four state flags', async (t) => {
+  let received;
+  const { post } = await client(t, {
+    serveBar: (send, finish) => {
+      send({ action: 'ready' });
+      return {
+        close: finish,
+        update(flags) {
+          received = flags;
+        },
+      };
+    },
+  });
+  assert.equal((await post('bar')).status, 403);
+  const stream = await post('bar', { confirm: true });
+  const reader = stream.body.getReader();
+  try {
+    assert.equal(stream.status, 200);
+    const line = await reader.read();
+    assert.equal(JSON.parse(new TextDecoder().decode(line.value)).action, 'ready');
+    assert.equal((await post('bar', { confirm: true })).status, 403);
+    assert.equal((await post('bar-state', { flags: 'text' })).status, 403);
+    assert.equal((await post('bar-state', { flags: '1010' })).status, 200);
+    assert.equal(received, '1010');
+  } finally {
+    await reader.cancel();
+  }
+});
+
+import { command } from './ui/apps.js';
+import { validName, validText, searchURL } from './actions.mjs';
+test('route desktop instructions while preserving dictated words', () => {
+  for (const [text, kind, value] of [
+    ['Open Canva', 'open', 'Canva'],
+    ['Open SK Launcher on my PC.', 'open', 'SK Launcher'],
+    ['Close SKlauncher.', 'close-app', 'SKlauncher'],
+    ['type Hi how are you?', 'type-text', 'Hi how are you?'],
+    ['Hi how are you, type this', 'type-text', 'Hi how are you'],
+    ['Type this: “Hello world!”', 'type-text', 'Hello world!'],
+  ])
+    assert.deepEqual(command(text), { kind, value });
+  assert.equal(command('start a timer for 2 minutes'), null);
+  assert.equal(command('Explain how to open Excel'), null);
+});
+test('web lookup uses a fixed origin and app name only', () => {
+  const u = new URL(searchURL('Canva'));
+  assert.equal(u.origin, 'https://www.google.com');
+  assert.equal(u.searchParams.get('q'), 'Canva');
+  for (const x of [
+    'https://evil.example',
+    'C:\\x.exe',
+    'name --flag | hi',
+    'x@y.z',
+    'secret key',
+    'a'.repeat(50),
+  ])
+    assert(!validName(x));
+  for (const x of ['hello\n', '\t', '\r', 'x'.repeat(601)]) assert(!validText(x));
+  assert(validText('Hi! कसा आहेस?'));
+});
+test('voice tools separate close and dictation from launching an app', (t) => {
+  const { emit, session, events, packets } = fake(t);
+  emit({ toolCall: { functionCalls: [{ id: '1', name: 'close_app', args: { app: 'SKlauncher' } }] } });
+  assert.deepEqual(events.at(-1), { id: '1', closeApp: 'SKlauncher' });
+  session.respond('1', 'closed');
+  emit({
+    toolCall: { functionCalls: [{ id: '2', name: 'type_text', args: { text: 'Hi how are you' } }] },
+  });
+  assert.deepEqual(events.at(-1), { id: '2', dictation: 'Hi how are you' });
+  session.respond('2', 'typed');
+  assert.equal(packets.at(-1).toolResponse.functionResponses[0].name, 'type_text');
+});
+test('desktop actions reject unsafe payloads and do not leak configured keys', async (t) => {
+  const received = [];
+  const { post } = await client(t, {
+    desktopAction: async (action, value) => {
+      received.push([action, value]);
+      return 'ok';
+    },
+  });
+  for (const [route, value] of [
+    ['search', 'Canva'],
+    ['close-app', 'Excel'],
+    ['type-text', 'Hi how are you'],
+  ])
+    assert.equal((await post(route, { value })).status, 200);
+  for (const [route, value] of [
+    ['search', 'https://example.com'],
+    ['type-text', 'send\n'],
+    ['close-app', '*'],
+    ['type-text', 'unit-test-placeholder'],
+  ])
+    assert((await post(route, { value })).status >= 400);
+  assert.equal(received.length, 3);
 });
