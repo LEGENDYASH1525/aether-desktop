@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { start } from './server.mjs';
-import { codexArgs, childEnv, liveSession, openApp, runProcess } from './providers.mjs';
+import { codexArgs, childEnv, liveSession, runProcess } from './providers.mjs';
 
 async function client(t) {
   const url = await new Promise((resolve) => {
@@ -54,13 +54,15 @@ test('reject unconfirmed requests, arbitrary programs and invalid captures', asy
   for (const [route, payload] of [
     ['codex', { prompt: 'skip' }],
     ['live', {}],
-    ['open', { name: 'Notepad' }],
+    ['choose', {}],
+    ['open', { id: 'fake-id' }],
+    ['open', { id: 'calc.exe', confirm: true }],
     ['open', { name: 'cmd.exe', confirm: true }],
     ['codex', { prompt: 'skip', confirm: true, image: 'abc' }],
   ])
     assert.equal((await post(route, payload)).status, 403);
   assert.equal((await post('codex', { prompt: 'x'.repeat(2500000) })).status, 413);
-  assert.throws(() => openApp('cmd.exe'));
+  await assert.rejects(new AppCatalog().open('cmd.exe'));
 });
 test('refuse to forward the configured key in a text prompt', async (t) => {
   const { post } = await client(t);
@@ -151,7 +153,63 @@ test('microphone waits for setup and voice requests require a separate answer', 
 });
 test('unsupported voice actions end the session without execution', (t) => {
   const { emit, closed, events } = fake(t);
-  emit({ toolCall: { functionCalls: [{ name: 'open_app', id: 'x', args: { app: 'unknown' } }] } });
+  emit({ toolCall: { functionCalls: [{ name: 'run_command', id: 'x', args: { app: 'unknown' } }] } });
   assert(closed());
   assert.equal(events.length, 0);
+});
+
+import { fileEntry, startEntry, launchSpec, AppCatalog } from './windows.mjs';
+import { searchApps } from './ui/apps.js';
+test('Chrome, Excel and SKlauncher aliases resolve locally and ambiguous names need a choice', () => {
+  const apps = ['Google Chrome', 'Excel', 'SKlauncher', 'Excel Viewer', 'Photos'].map((name) => ({
+    name,
+  }));
+  for (const [query, index] of [
+    ['Chrome browser', 0],
+    ['Chrome', 0],
+    ['MS Excel', 1],
+    ['Microsoft Excel', 1],
+    ['SK Launcher', 2],
+    ['Photos', 4],
+  ])
+    assert.equal(searchApps(apps, query).unique, apps[index]);
+  assert.equal(searchApps([...apps, { name: 'Chrome' }], 'Chrome').unique, null);
+  assert.equal(searchApps(apps, 'exe').unique, null);
+  assert.equal(searchApps(apps, 'chrome --flag').unique, null);
+});
+test('Start apps are launched via AppsFolder with a single local ID', () => {
+  const entry = startEntry({ Name: 'Excel', AppID: 'Microsoft.Office.EXCEL.EXE.16' });
+  const spec = launchSpec(entry);
+  assert.equal(spec.args.length, 1);
+  assert.equal(spec.args[0], 'shell:AppsFolder\\Microsoft.Office.EXCEL.EXE.16');
+  assert.equal(startEntry({ Name: 'Invalid', AppID: 'https://example.com' }), undefined);
+});
+test('user-picked executables and JARs have no arbitrary arguments', () => {
+  const file = String.raw`C:\Games and apps\SKlauncher-3.2.exe`;
+  assert.deepEqual(launchSpec(fileEntry(file)).args, []);
+  assert.equal(fileEntry(file).name, 'SKlauncher');
+  const jar = file.replace('.exe', '.jar');
+  assert.deepEqual(launchSpec(fileEntry(jar)).args, [jar]);
+  for (const bad of [
+    'game.exe',
+    'C:\\x.bat',
+    'C:\\x.exe /S',
+    'C:\\x.ps1',
+    'https://example.com/x.jar',
+    String.raw`\\host\share\x.exe`,
+  ])
+    assert.equal(fileEntry(bad), undefined);
+});
+test('voice passes app names for local review without sending an installation list', (t) => {
+  const { packets, emit, events, session } = fake(t);
+  const tool = packets[0].setup.tools[0].functionDeclarations.find((d) => d.name === 'open_app');
+  assert.equal(tool.parameters.properties.app.enum, undefined);
+  emit({ toolCall: { functionCalls: [{ name: 'open_app', id: 'x', args: { app: 'SKlauncher' } }] } });
+  assert.deepEqual(events.at(-1), { app: 'SKlauncher', id: 'x' });
+  session.respond('x', 'Declined.');
+  emit({
+    toolCall: { functionCalls: [{ name: 'open_app', id: 'y', args: { app: 'C:\\untrusted.exe' } }] },
+  });
+  assert.equal(events.length, 1);
+  assert.equal(packets.at(-1).toolResponse.functionResponses[0].id, 'y');
 });

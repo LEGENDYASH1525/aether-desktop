@@ -2,7 +2,7 @@
 
 # Aether Desktop
 
-A Windows-first desktop companion with a reactive light field, local commands and optional AI connections. Early preview **0.1.0** • MIT • zero npm runtime dependencies
+A Windows-first desktop companion with a reactive light field, local commands and optional AI connections. Early preview **0.2.0** • MIT • zero npm runtime dependencies
 
 Ask a question by voice, check the exact text before it goes to Codex, and decide whether Gemini can read the answer aloud. You can also use Aether offline for simple tasks.
 
@@ -15,15 +15,31 @@ Ask a question by voice, check the exact text before it goes to Codex, and decid
 
 The launcher opens a Chromium app window backed by a service on your own computer. If the window does not open, run `node server.mjs --no-open` and open the private link from the terminal on that machine. Never share that link. Close the console to shut down. This is a source release, without a signed installer.
 
+## Control computer
+
+Select **Control computer** in the header or under **Ctrl+K**. In supported Chromium browsers a small floating bar opens above other apps. The browser controls its outer window frame and minimum size.
+
+- Type **Chrome**, **open Microsoft Excel** or **SKlauncher** and press Enter. The bar only looks up apps locally, even when the main chat is connected to a cloud provider.
+- Press the microphone with the field empty to choose a voice mode in Aether. For Gemini Live, use **Voice.cmd** as described below. During a session, press the stop button or Esc to end it. Closing the floating bar during a live call also ends the call.
+- Select **Review in Aether** to return to a pending request. If the browser does not bring Aether forward, switch back with Alt+Tab. Check the name and target before selecting **Open app**. Windows handles the request, so a successful handoff cannot verify a window actually appeared.
+
+### Find an application
+
+Aether queries the current user's Start menu with [Get-StartApps](https://learn.microsoft.com/en-us/powershell/module/startlayout/get-startapps). Under **Ctrl+K → Launch an app**, search the list or select **Refresh** after installing software. When the name has more than one match you choose which to use. If discovery fails, the fallback list checks common locations for Chrome, Excel, Paint, Calculator and Notepad.
+
+For portable programs such as SKlauncher, use **Choose an EXE or JAR** in the same picker. Select a trusted file on a local drive. A JAR opens with its Windows file association, which must be configured for Java. If an archive utility opens instead, use the EXE version. Manually added programs stay available until the Aether service exits. File names and installed app names stay local unless you mention them in a cloud conversation or share your screen.
+
+This feature launches apps only. Aether does not grant administrator privileges, install software or control the contents of other windows.
+
 ## Choose how to use it
 
 | Mode | Setup | What happens |
 | --- | --- | --- |
-| Local tools | Start.cmd | Timers, date, memory summary, and approved launches of Calculator, Notepad or Paint on Windows. A command parser handles a small English vocabulary. |
+| Local tools | Start.cmd | Timers, date, memory summary, and approved launches of Windows Start apps and manually selected local programs. A command parser handles a small English vocabulary. |
 | Windows dictation | Microphone → Windows dictation | Uses System.Speech with an installed recognition language and default microphone. Dictate one phrase, then edit and send it. |
 | Ollama | Run [Ollama](https://ollama.com/) with a downloaded model. Choose Local tools → Ollama. | Aether queries the server at `127.0.0.1:11434`. Use a local vision model for images. Check your Ollama cloud settings. |
 | Codex | Install the [official CLI](https://developers.openai.com/codex/cli/), run `codex login` outside the app, then restart Aether. | Review the prompt before it goes to Codex. Each question gets its own temporary working directory and read-only CLI session. No automatic project edits. |
-| Gemini Live | Run **Voice.cmd** instead of Start.cmd and enter your own Gemini API key in the hidden local prompt. Select the microphone → Gemini Live → Connect. | Audio streams to Google for up to 15 minutes. Ask for a coding answer or ask to open one of the supported Windows apps. Each tool request needs approval. |
+| Gemini Live | Run **Voice.cmd** instead of Start.cmd and enter your own Gemini API key in the hidden local prompt. Select the microphone → Gemini Live → Connect. | Audio streams to Google for up to 15 minutes. Ask for a coding answer or ask to open a Windows application by name. Each tool request needs approval. |
 
 Online services may use a subscription allowance or incur charges. You need eligible accounts and service access. Keep keys out of chat, issues and source files. Aether never asks for your GitHub token.
 
@@ -50,6 +66,7 @@ node server.mjs
 
 The same commands work on Linux and macOS for the web interface. Windows dictation and the application launcher are Windows-specific. You can provide `GEMINI_API_KEY` through a local process environment on other platforms. Do not put it in a tracked file.
 
+- `windows.mjs` handles app discovery and launching. `ui/apps.js` matches common aliases.
 - `server.mjs` serves a fixed set of UI files, checks local requests and routes provider calls.
 - `providers.mjs` contains the CLI adapter, Windows commands, Ollama client and Gemini Live WebSocket bridge.
 - `ui/` contains the canvas animation, controls, microphone worklet and audio playback.

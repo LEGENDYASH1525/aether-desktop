@@ -1,3 +1,4 @@
+import { searchApps } from './apps.js';
 import { animate } from './orb.js';
 import { startLive } from './voice.js';
 
@@ -90,6 +91,7 @@ function panel(title) {
   $('dtitle').textContent = title;
   body.replaceChildren();
   if (!modal.open) modal.showModal();
+  updateBar();
 }
 function note(s) {
   body.append(el('p', s));
@@ -119,6 +121,7 @@ function close() {
     decide = null;
   }
   modal.close();
+  updateBar();
 }
 modal.addEventListener('cancel', (e) => {
   e.preventDefault();
@@ -262,7 +265,14 @@ function tools() {
     capture();
   });
   row('timer', 'Set a timer', 'Choose a preset or duration', timer);
-  row('grid', 'Launch an app', 'Windows · confirmation required', apps);
+  row('wave', 'Control computer', 'Floating app launcher and microphone', () => {
+    close();
+    floatControls();
+  });
+  row('grid', 'Launch an app', 'Search Windows or choose an EXE or JAR', () => {
+    close();
+    launch();
+  });
   row('monitor', 'System summary', 'Operating system and memory', () => {
     close();
     local('system info');
@@ -324,6 +334,8 @@ function settings() {
   });
   row('mini', 'Animation', orb.motionOn ? 'On' : 'Off', () => {
     orb.motion(!orb.motionOn);
+    document.body.classList.toggle('still', !orb.motionOn);
+    updateBar();
     settings();
   });
   row('mic', 'Voice input', 'Windows or Gemini Live', voiceMenu);
@@ -339,7 +351,7 @@ function settings() {
 function help() {
   panel('Quick guide');
   note(
-    'Local tools understand commands like “What time is it?”, “set a timer for 5 minutes”, “open Notepad” and “system info”.',
+    'Local tools understand commands like “What time is it?”, “set a timer for 5 minutes”, “open Chrome”, “launch Excel” and “system info”.',
   );
   note(
     'For broader questions, choose Codex or Ollama from the top menu. Only the current message and any attached preview are submitted. Include the relevant code in the prompt.',
@@ -364,29 +376,119 @@ function sound() {
       : 'Spoken replies off.',
   );
 }
-function apps() {
+function chooseApplication(query = '') {
   panel('Launch an app');
-  if (!status.win) note('The native app launcher is available on Windows.');
-  for (const name of status.apps || [])
-    row('grid', name, 'Open on this PC', () => {
+  return new Promise((resolve) => {
+    const ctrl = new AbortController();
+    const finish = (item) => {
+      resolve(item);
       close();
-      launch(name);
-    });
+    };
+    decide = () => {
+      ctrl.abort();
+      resolve(null);
+    };
+    const input = el('input');
+    input.type = 'search';
+    input.placeholder = 'Search this PC…';
+    input.setAttribute('aria-label', 'Search applications');
+    input.value = query;
+    const info = el('p', 'Reading the Windows Start menu…');
+    const results = el('section', null, 'results');
+    const more = button(
+      'Choose an EXE or JAR…',
+      async () => {
+        more.disabled = true;
+        info.textContent =
+          'Choose a trusted program in the Windows dialog. It will be available until Aether exits.';
+        try {
+          const { item } = await request('choose', { confirm: true }, ctrl.signal);
+          if (ctrl.signal.aborted) return;
+          if (item) finish(item);
+          else render();
+        } catch (e) {
+          info.textContent = e.message;
+        } finally {
+          more.disabled = false;
+        }
+      },
+      'row',
+    );
+    const refresh = button('Refresh', () => load(true));
+    const actions = el('section', null, 'app-actions');
+    actions.append(more, refresh);
+    body.append(input, actions, info, results);
+    let entries = [],
+      limited = false;
+    function render() {
+      const { matches } = searchApps(entries, input.value);
+      results.replaceChildren();
+      info.textContent =
+        (limited ? 'Start menu unavailable. Showing fallback apps. ' : '') +
+        (matches.length
+          ? matches.length + ' local matches. Select one to review.'
+          : 'No matches. Change your search or choose a program above.');
+      for (const item of matches) {
+        const b = button('', () => finish(item), 'row');
+        icon(b, 'grid');
+        const label = el('div', item.name);
+        label.append(el('small', item.kind + ' · ' + item.detail));
+        b.append(label);
+        results.append(b);
+      }
+    }
+    async function load(reload) {
+      input.disabled = refresh.disabled = more.disabled = true;
+      results.replaceChildren();
+      info.textContent = 'Reading the Windows Start menu…';
+      try {
+        const list = await request('catalog', { refresh: reload }, ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        entries = list.entries;
+        limited = list.limited;
+        const { unique } = searchApps(entries, query);
+        if (unique && !reload) return finish(unique);
+        render();
+      } catch (e) {
+        info.textContent = e.message;
+      } finally {
+        input.disabled = refresh.disabled = more.disabled = false;
+        if (!ctrl.signal.aborted) {
+          input.focus();
+          input.select();
+        }
+      }
+    }
+    input.oninput = render;
+    load(false);
+  });
 }
-async function launch(name) {
-  if (
-    !(await approval(
-      'Open ' + name + '?',
-      'Launch this Windows application now. No text or screenshot will be passed to it.',
-      'Open app',
-    ))
-  )
-    return;
+async function launch(query = '', voice = null) {
+  if (!status.win) {
+    notify('App launching requires Windows.');
+    return 'Windows required.';
+  }
+  const canceled = () => voice && (voice.ctrl.signal.aborted || voice.id !== liveId);
+  const item = await chooseApplication(query);
+  if (!item || canceled()) return 'No app selected.';
+  const explanation =
+    (voice ? 'Gemini requested “' + query + '”. Only launch status goes back to Google. ' : '') +
+    (item.kind === 'Java archive' ? 'This opens a JAR using its Windows association. ' : '') +
+    'Open only if you trust this program. No command arguments will be passed.';
+  const ok = await approval(
+    'Open ' + item.name + '?',
+    explanation,
+    'Open app',
+    item.kind + '\n' + item.detail,
+  );
+  if (!ok || canceled()) return 'Declined.';
   try {
-    await request('open', { name, confirm: true });
-    say('Started ' + name + '.');
+    await request('open', { id: item.id, confirm: true }, voice?.ctrl.signal);
+    if (!voice) say('Asked Windows to open ' + item.name + '.');
+    return 'Launch requested. Window appearance is not verified.';
   } catch {
-    say('Unable to launch ' + name + '.');
+    if (!voice) say('Windows could not start ' + item.name + '. Try refreshing the app list.');
+    return 'Launch failed.';
   }
 }
 function timer() {
@@ -451,10 +553,8 @@ async function local(text) {
     return say('Timer cleared.');
   }
   if (q.includes('timer')) return timer();
-  if (/^(open|launch) /.test(q)) {
-    const name = status.apps?.find((a) => q.endsWith(' ' + a.toLowerCase()));
-    return name ? launch(name) : apps();
-  }
+  const app = q.match(/^(?:please )?(?:open|launch|start) (?:the )?(.+?)(?: please)?$/);
+  if (app) return launch(app[1]);
   if (q === 'system info' || q.includes('memory')) {
     const s = await request('status'),
       gb = (n) => (n / 2 ** 30).toFixed(1);
@@ -531,7 +631,8 @@ function running(message) {
       codex: 'Review each request before it goes to Codex.',
       ollama: 'Connected to ' + model,
     }[provider];
-  orb.energy(message ? 0.45 : 0);
+  energy(message ? 0.45 : 0);
+  updateBar();
   resize();
 }
 function begin(label) {
@@ -628,25 +729,12 @@ function voiceMenu() {
   });
 }
 async function voiceApp(p, ctrl) {
-  let result = 'Unavailable or declined.';
-  if (!modal.open && status.apps?.includes(p.app)) {
-    liveId = p.id;
-    const open = await approval(
-      'Open ' + p.app + '?',
-      'Gemini requested this Windows app. Only the launch status will be returned to Google.',
-      'Open app',
-    );
-    if (liveId !== p.id || ctrl.signal.aborted) return;
-    if (open) {
-      try {
-        await request('open', { name: p.app, confirm: true }, ctrl.signal);
-        result = 'Launched.';
-      } catch {
-        result = 'Launch failed.';
-      }
-    }
-    liveId = null;
-  }
+  if (modal.open)
+    return request('answer', { id: p.id, result: 'Another dialog is open.' }, ctrl.signal);
+  liveId = p.id;
+  const result = await launch(p.app, { ctrl, id: p.id });
+  if (liveId !== p.id || ctrl.signal.aborted) return;
+  liveId = null;
   await request('answer', { id: p.id, result }, ctrl.signal);
 }
 async function handoff(p, ctrl) {
@@ -744,14 +832,128 @@ async function gemini() {
       });
   }
   try {
-    await startLive({ request, signal: ctrl.signal, event, energy: orb.energy });
+    await startLive({ request, signal: ctrl.signal, event, energy });
   } catch (e) {
     if (!ctrl.signal.aborted) notify(e.message);
   } finally {
     if (task === ctrl) stop();
   }
 }
+// The floating control never makes its own provider calls. Approvals remain
+// in the main window so names and paths are visible at their full length.
+let barWindow, floating;
+function updateBar() {
+  const hot = $('control');
+  hot.classList.toggle('working', !!task);
+  hot.setAttribute('aria-pressed', String(!!floating));
+  hot.title = floating ? 'Close floating controls' : 'Float desktop controls';
+  if (!floating) return;
+  const { bar, input, mic, review } = floating;
+  bar.classList.toggle('working', !!task);
+  bar.classList.toggle('still', !orb.motionOn);
+  review.hidden = !modal.open;
+  input.hidden = modal.open;
+  input.disabled = !!task;
+  input.placeholder = task ? $('state').textContent : 'Control computer';
+  const mode = task ? 'stop' : input.value.trim() && !modal.open ? 'up' : 'mic';
+  mic.title = task ? 'Stop' : mode === 'up' ? 'Run local command' : 'Voice input';
+  if (mic.dataset.mode !== mode) {
+    mic.dataset.mode = mode;
+    icon(mic, mode);
+  }
+}
+function energy(v) {
+  orb.energy(v);
+  floating?.bar.classList.toggle('loud', v > 0.21);
+  $('control').classList.toggle('loud', v > 0.21);
+}
+function jumpBack() {
+  window.focus();
+  if (modal.open) modal.querySelector('button')?.focus();
+  else box.focus();
+}
+async function floatControls() {
+  if (barWindow && !barWindow.closed) {
+    barWindow.close();
+    return;
+  }
+  if (!window.documentPictureInPicture) {
+    notify('Floating controls need Document Picture-in-Picture. Opening the app picker here.');
+    if (!task) launch();
+    return;
+  }
+  try {
+    if (pip && !pip.closed) pip.close();
+    const w = await documentPictureInPicture.requestWindow({ width: 346, height: 74 });
+    barWindow = w;
+    const css = new w.CSSStyleSheet();
+    css.replaceSync(Array.from(document.styleSheets[0].cssRules, (r) => r.cssText).join('\n'));
+    w.document.adoptedStyleSheets = [css];
+    w.document.title = 'Aether';
+    w.document.body.className = 'float-body';
+    const bar = el('form', null, 'control-bar');
+    const input = el('input');
+    input.setAttribute('aria-label', 'Control computer');
+    input.maxLength = 140;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    const back = button('', jumpBack, 'return-main');
+    back.title = 'Show Aether';
+    back.setAttribute('aria-label', back.title);
+    back.append($('control').querySelector('.meter').cloneNode(true));
+    const mic = button('', () => bar.requestSubmit(), 'float-mic');
+    const review = button('Review in Aether ↗', jumpBack, 'review');
+    bar.append(back, input, review, mic);
+    floating = { bar, input, mic, review };
+    w.document.body.append(bar);
+    bar.onsubmit = (e) => {
+      e.preventDefault();
+      if (task) {
+        stop();
+        return;
+      }
+      jumpBack();
+      if (modal.open) return;
+      const value = input.value.trim();
+      input.value = '';
+      updateBar();
+      if (!value) {
+        voiceMenu();
+        return;
+      }
+      // Only local launches, even if the main chat is using a cloud model.
+      launch(
+        value
+          .toLowerCase()
+          .replace(/[.?!]+$/, '')
+          .replace(/^(?:please )?(?:open|start|launch) (?:the )?/, ''),
+      );
+    };
+    input.oninput = updateBar;
+    w.document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') stop();
+    });
+    w.addEventListener(
+      'pagehide',
+      () => {
+        if (w === barWindow) {
+          floating = null;
+          barWindow = null;
+          if (live) stop();
+          updateBar();
+        }
+      },
+      { once: true },
+    );
+    updateBar();
+    input.focus();
+  } catch {
+    notify('Unable to open floating controls in this browser.');
+  }
+}
+
 async function compact() {
+  if (barWindow && !barWindow.closed) barWindow.close();
   if (pip && !pip.closed) {
     pip.close();
     return;
@@ -800,6 +1002,7 @@ const actions = {
   history: sessionsMenu,
   sound,
   mini: compact,
+  float: floatControls,
   screen: capture,
   remove,
   code,
@@ -811,7 +1014,7 @@ const actions = {
 };
 function click(event) {
   const a = event.target.closest('[data-act]')?.dataset.act;
-  if (task && a && !['stop', 'mic', 'close', 'new', 'sound', 'mini'].includes(a))
+  if (task && a && !['stop', 'mic', 'close', 'new', 'sound', 'mini', 'float'].includes(a))
     return notify('Stop the active task first.');
   if (a && Object.hasOwn(actions, a)) actions[a]();
 }

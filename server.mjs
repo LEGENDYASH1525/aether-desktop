@@ -1,3 +1,4 @@
+import { AppCatalog } from './windows.mjs';
 import { pathToFileURL } from 'node:url';
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
@@ -13,12 +14,19 @@ import {
   dictate,
   liveSession,
   models,
-  openApp,
-  programs,
 } from './providers.mjs';
 
 const win = platform() === 'win32';
-const assets = ['index.html', 'style.css', 'app.js', 'orb.js', 'voice.js', 'mic.js', 'mark.svg'];
+const assets = [
+  'index.html',
+  'style.css',
+  'app.js',
+  'apps.js',
+  'orb.js',
+  'voice.js',
+  'mic.js',
+  'mark.svg',
+];
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' };
 const types = new Map(assets.map((n) => ['/' + n, mime[n.split('.')[1]]]));
 const b64 = (s) => typeof s === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
@@ -26,12 +34,15 @@ const errors = {
   codex: 'Codex could not answer. Check your Codex CLI version, sign-in and usage limits.',
   ollama: 'Check that Ollama is running and the selected model supports your input.',
   models: 'No local Ollama service detected on port 11434.',
+  catalog: 'Unable to load Windows apps.',
+  choose: 'Choose a trusted local EXE or JAR on this PC.',
   open: 'Windows could not start that app.',
   dictate: 'No speech recognized. Check the Windows speech language pack and microphone.',
   live: 'Voice connection unavailable. Check your Gemini key.',
 };
 
 export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession } = {}) {
+  const catalog = new AppCatalog();
   const token = randomBytes(32).toString('hex');
   let origin,
     live,
@@ -110,7 +121,6 @@ export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession 
             platform: platform(),
             codex: !!codexCommand(),
             gemini: !!key,
-            apps: win ? [...programs.keys()] : [],
             free: freemem(),
             total: totalmem(),
           });
@@ -118,9 +128,14 @@ export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession 
           return json(200, { ok: true });
         case 'models':
           return json(200, await models());
+        case 'catalog':
+          return json(200, await catalog.list(signal, d.refresh === true));
+        case 'choose':
+          if (d.confirm !== true) return deny();
+          return json(200, { item: await catalog.choose(signal) });
         case 'open':
-          if (!programs.has(d.name) || d.confirm !== true) return deny();
-          return json(200, await openApp(d.name));
+          if (!catalog.has(d.id) || d.confirm !== true) return deny();
+          return json(200, await catalog.open(d.id));
         case 'dictate':
         case 'ollama':
         case 'codex': {

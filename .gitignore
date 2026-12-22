@@ -3,6 +3,7 @@
 !/.gitignore
 !/ui/
 !/ui/app.js
+!/ui/apps.js
 !/ui/orb.js
 !/ui/voice.js
 !/ui/mic.js
@@ -10,6 +11,7 @@
 !/ui/style.css
 !/ui/index.html
 !/server.mjs
+!/windows.mjs
 !/providers.mjs
 !/test.mjs
 !/package.json

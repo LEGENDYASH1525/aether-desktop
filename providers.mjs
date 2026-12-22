@@ -5,31 +5,12 @@ import { tmpdir } from 'node:os';
 
 const win = process.platform === 'win32';
 const system = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
-export const programs = new Map([
-  ['Calculator', 'calc.exe'],
-  ['Notepad', 'notepad.exe'],
-  ['Paint', 'mspaint.exe'],
-]);
-
 // Child processes do not inherit API keys, NODE_OPTIONS, or the session capability.
 export function childEnv() {
   const allow =
     /^(path|pathext|systemroot|windir|comspec|userprofile|homedrive|homepath|temp|tmp|tmpdir|home|localappdata|appdata|programdata|programfiles(\(x86\))?|lang|lc_all|display|xdg_runtime_dir|wayland_display|codex_home)$/i;
   return Object.fromEntries(Object.entries(process.env).filter(([k]) => allow.test(k)));
 }
-export function openApp(name) {
-  if (!win || !programs.has(name)) throw Error('Unsupported application');
-  const file = join(system, programs.get(name));
-  return new Promise((resolve, reject) => {
-    const child = spawn(file, [], { cwd: system, env: childEnv(), detached: true, stdio: 'ignore' });
-    child.once('error', reject);
-    child.once('spawn', () => {
-      child.unref();
-      resolve({ ok: true });
-    });
-  });
-}
-
 export function codexCommand() {
   for (const dir of (process.env.PATH || '').split(delimiter)) {
     if (!dir) continue;
@@ -215,7 +196,7 @@ export function liveSession(key, send, finish, Socket = WebSocket) {
         systemInstruction: {
           parts: [
             {
-              text: 'You are Aether. Reply briefly in the user’s language, including Hindi or Hinglish. For coding or when asked to use Codex, offer ask_codex. It only runs after human approval. Use open_app to request Calculator, Notepad or Paint. Wait for confirmation. You cannot see the screen or perform other desktop actions.',
+              text: 'You are Aether. Reply briefly in the user’s language, including Hindi or Hinglish. For coding or when asked to use Codex, offer ask_codex. It only runs after human approval. Use open_app for any Windows application the user asks to launch, including Chrome, Excel and SKlauncher. Give just the requested app name. Aether checks locally. Never guess what is installed. Wait for confirmation and describe only the returned status. You cannot see the screen or perform other desktop actions.',
             },
           ],
         },
@@ -236,7 +217,12 @@ export function liveSession(key, send, finish, Socket = WebSocket) {
                 description: 'Ask the user to approve launching a Windows app.',
                 parameters: {
                   type: 'OBJECT',
-                  properties: { app: { type: 'STRING', enum: [...programs.keys()] } },
+                  properties: {
+                    app: {
+                      type: 'STRING',
+                      description: 'Application name only. No paths, commands, arguments or links.',
+                    },
+                  },
                   required: ['app'],
                 },
               },
@@ -273,9 +259,30 @@ export function liveSession(key, send, finish, Socket = WebSocket) {
         pending.set(f.id, f.name);
         if (f.name === 'ask_codex' && typeof f.args?.question === 'string' && f.args.question.trim())
           send({ id: f.id, question: f.args.question.slice(0, 6000) });
-        else if (f.name === 'open_app' && programs.has(f.args?.app))
-          send({ id: f.id, app: f.args.app });
-        else return stop();
+        else if (f.name === 'open_app') {
+          const name = f.args?.app;
+          if (
+            typeof name === 'string' &&
+            name.trim() &&
+            name.length <= 120 &&
+            !/[\\/:|<>"\x00-\x1f]/.test(name)
+          ) {
+            send({ id: f.id, app: name.trim() });
+          } else {
+            pending.delete(f.id);
+            transmit({
+              toolResponse: {
+                functionResponses: [
+                  {
+                    id: f.id,
+                    name: f.name,
+                    response: { result: 'Please provide only a short application name.' },
+                  },
+                ],
+              },
+            });
+          }
+        } else return stop();
       }
     } catch {
       stop();
