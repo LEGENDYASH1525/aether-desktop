@@ -1,0 +1,157 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { start } from './server.mjs';
+import { codexArgs, childEnv, liveSession, openApp, runProcess } from './providers.mjs';
+
+async function client(t) {
+  const url = await new Promise((resolve) => {
+    const server = start({ key: 'unit-test-placeholder', onLaunch: resolve });
+    t.after(() => {
+      server.close();
+      server.closeAllConnections();
+    });
+  });
+  const { origin, hash } = new URL(url);
+  const post = (route, data = {}, change = {}) =>
+    fetch(origin + '/' + route, {
+      method: 'POST',
+      headers: {
+        origin,
+        authorization: 'Bearer ' + hash.slice(1),
+        'content-type': 'application/json',
+        ...change,
+      },
+      body: JSON.stringify(data),
+    });
+  return { origin, post };
+}
+test('UI is served locally with a restrictive policy and no credentials', async (t) => {
+  const { origin, post } = await client(t);
+  const page = await fetch(origin);
+  assert.match(page.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+  assert.equal(page.headers.get('cache-control'), 'no-store');
+  const html = await page.text();
+  assert.match(html, /How can I help/);
+  for (const f of ['server.mjs', 'providers.mjs', '.env', 'LICENSE', 'ui/../test.mjs']) {
+    assert.equal((await fetch(origin + '/' + f)).status, 404);
+  }
+  const status = await (await post('status')).json();
+  assert.equal(status.gemini, true);
+  assert(!JSON.stringify({ html, status }).includes('unit-test-placeholder'));
+});
+test('reject wrong origin, wrong capability, and unsupported content types', async (t) => {
+  const { post } = await client(t);
+  for (const h of [
+    { origin: 'https://example.com' },
+    { origin: 'null' },
+    { authorization: 'Bearer invalid' },
+    { 'content-type': 'text/plain' },
+  ])
+    assert.equal((await post('status', {}, h)).status, 403);
+});
+test('reject unconfirmed requests, arbitrary programs and invalid captures', async (t) => {
+  const { post } = await client(t);
+  for (const [route, payload] of [
+    ['codex', { prompt: 'skip' }],
+    ['live', {}],
+    ['open', { name: 'Notepad' }],
+    ['open', { name: 'cmd.exe', confirm: true }],
+    ['codex', { prompt: 'skip', confirm: true, image: 'abc' }],
+  ])
+    assert.equal((await post(route, payload)).status, 403);
+  assert.equal((await post('codex', { prompt: 'x'.repeat(2500000) })).status, 413);
+  assert.throws(() => openApp('cmd.exe'));
+});
+test('refuse to forward the configured key in a text prompt', async (t) => {
+  const { post } = await client(t);
+  const r = await post('codex', { prompt: 'do not share unit-test-placeholder', confirm: true });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /credential/);
+});
+test('Codex uses read-only ephemeral mode and child environment excludes secrets', () => {
+  const args = codexArgs();
+  for (const f of ['read-only', '--ephemeral', '--ignore-user-config', 'shell_tool'])
+    assert(args.includes(f));
+  assert.equal(args.at(-1), '-');
+  assert(!Object.keys(childEnv()).some((k) => /api_key|password|token|secret/i.test(k)));
+});
+test('a child receives literal stdin and can be stopped', async () => {
+  const c = new AbortController();
+  const s = 'hello $(echo 123) " &&';
+  const reply = await runProcess(
+    process.execPath,
+    ['-e', 'process.stdin.pipe(process.stdout)'],
+    s,
+    process.cwd(),
+    c.signal,
+  );
+  assert.equal(s, reply);
+  const p = runProcess(
+    process.execPath,
+    ['-e', 'setInterval(()=>{},1000)'],
+    '',
+    process.cwd(),
+    c.signal,
+  );
+  c.abort();
+  await assert.rejects(p);
+});
+function fake(t) {
+  let socket,
+    closed = false;
+  const packets = [],
+    events = [];
+  class FakeSocket {
+    constructor() {
+      socket = this;
+      this.bufferedAmount = 0;
+    }
+    send(value) {
+      packets.push(JSON.parse(value));
+    }
+    close() {
+      closed = true;
+    }
+  }
+  const session = liveSession(
+    'placeholder',
+    (e) => events.push(e),
+    () => {},
+    FakeSocket,
+  );
+  t.after(session.stop);
+  socket.onopen();
+  const emit = (m) => socket.onmessage({ data: JSON.stringify(m) });
+  return { session, packets, events, emit, closed: () => closed };
+}
+test('microphone waits for setup and voice requests require a separate answer', (t) => {
+  const { session, packets, events, emit } = fake(t);
+  session.audio('AQ==');
+  assert.equal(packets.length, 1);
+  emit({ setupComplete: {} });
+  session.audio('AQ==');
+  assert.equal(packets[1].realtimeInput.audio.data, 'AQ==');
+  emit({ serverContent: { inputTranscription: { text: 'test' }, interrupted: true } });
+  assert.deepEqual(events.slice(-2), [{ interrupt: true }, { user: 'test' }]);
+  emit({
+    toolCall: { functionCalls: [{ name: 'ask_codex', id: 'a', args: { question: 'Example?' } }] },
+  });
+  assert.equal(events.at(-1).question, 'Example?');
+  session.respond('unknown', 'no');
+  assert.equal(packets.length, 2);
+  session.respond('a', 'approved');
+  session.respond('a', 'duplicate');
+  assert.equal(packets.length, 3);
+  assert.equal(packets.at(-1).toolResponse.functionResponses[0].response.result, 'approved');
+  emit({ toolCall: { functionCalls: [{ name: 'open_app', id: 'b', args: { app: 'Paint' } }] } });
+  assert.equal(events.at(-1).app, 'Paint');
+  emit({ toolCallCancellation: { ids: ['b'] } });
+  session.respond('b', 'no');
+  assert.equal(packets.length, 3);
+});
+test('unsupported voice actions end the session without execution', (t) => {
+  const { emit, closed, events } = fake(t);
+  emit({ toolCall: { functionCalls: [{ name: 'open_app', id: 'x', args: { app: 'unknown' } }] } });
+  assert(closed());
+  assert.equal(events.length, 0);
+});

@@ -1,0 +1,14 @@
+{
+  "name": "aether-desktop",
+  "description": "A private-by-default voice and desktop companion",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test.mjs"
+  }
+}

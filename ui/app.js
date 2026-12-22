@@ -1,0 +1,857 @@
+import { animate } from './orb.js';
+import { startLive } from './voice.js';
+
+const icons = {
+  wave: 'M3 10v4m4.5-8v12M12 2v20m4.5-15v10M21 9v6',
+  history: 'M3 11a9 9 0 1 1 1.8 6.4M3 4v7h6M12 7v5l4 2',
+  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  scan: 'M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m8 0h4a1 1 0 0 0 1-1v-4M2 12h20',
+  help: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4 2.8q-1 .3-1 2M12 17h.01',
+  settings:
+    'M10 2h4l.6 2.7 2.1.9 2.4-1.4 2.7 2.7-1.4 2.4.9 2.1L24 12l-1 3-2.5.3-.9 2.1.9 2-3 2-2-1.4-2 .7L13 23h-3l-.7-2.4-2-.9-2.2 1.2-2.5-2.5 1.1-2.2-.7-2.1-2.5-.6V10L3 9.5l.9-2.1-1-2 2.6-2.3 2.1 1.2 1.8-.5ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0',
+  mute: 'M11 4 5 9H2v6h3l6 5zM16 9l6 6m0-6-6 6',
+  volume: 'M11 4 5 9H2v6h3l6 5zM15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14',
+  mini: 'M3 4h18v16H3zM11 11h7v6h-7z',
+  down: 'm6 9 6 6 6-6',
+  plus: 'M12 5v14M5 12h14',
+  x: 'm6 6 12 12M6 18 18 6',
+  monitor: 'M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M12 17v4m-4 0h8',
+  timer: 'M20 14a8 8 0 1 1-16 0 8 8 0 0 1 16 0M10 2h4M12 14l3-4m4-3 1.5-1.5',
+  code: 'm7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16',
+  mic: 'M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 11v1a7 7 0 0 0 14 0v-1m-7 7v4',
+  up: 'M12 20V4m-7 7 7-7 7 7',
+  stop: 'M6 6h12v12H6z',
+  copy: 'M9 9h12v12H9zM5 15H3V3h12v2',
+  check: 'm4 12 5 5 11-11',
+};
+let pip;
+const $ = (id) => document.getElementById(id) || pip?.document.getElementById(id);
+function el(tag, text, cls) {
+  const n = document.createElement(tag);
+  if (text != null) n.textContent = text;
+  if (cls) n.className = cls;
+  return n;
+}
+function icon(target, name) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const path = document.createElementNS(svg.namespaceURI, 'path');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', icons[name]);
+  svg.append(path);
+  target.replaceChildren(svg);
+  if (target.title) target.setAttribute('aria-label', target.title);
+}
+document.querySelectorAll('[data-i]').forEach((n) => icon(n, n.dataset.i));
+const orb = animate($('orb'), $('welcome')),
+  box = $('prompt'),
+  chat = $('chat'),
+  modal = document.querySelector('dialog'),
+  body = $('body');
+const token = location.hash.slice(1) || sessionStorage.getItem('session');
+history.replaceState(null, '', '/');
+if (token) sessionStorage.setItem('session', token);
+let status = {},
+  provider = 'tools',
+  model = '',
+  attachment = '',
+  speech = false,
+  task = null,
+  live = false,
+  liveId = null;
+let sessions = [[]],
+  items = sessions[0],
+  expiry = 0,
+  tick,
+  toastTimer,
+  relay = null,
+  cloudPending = false;
+const titles = { tools: 'Local tools', codex: 'Codex', ollama: 'Ollama' };
+async function request(action, data = {}, signal, stream = false) {
+  const res = await fetch('/' + action, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+    body: JSON.stringify(data),
+    signal,
+  });
+  if (res.ok && stream) return res;
+  const result = await res.json();
+  if (!res.ok) throw Error(result.error || 'Connection failed.');
+  return result;
+}
+function notify(s) {
+  $('toast').textContent = s;
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($('toast').hidden = true), 4100);
+}
+function panel(title) {
+  $('toast').hidden = true;
+  $('dtitle').textContent = title;
+  body.replaceChildren();
+  if (!modal.open) modal.showModal();
+}
+function note(s) {
+  body.append(el('p', s));
+}
+function button(label, fn, cls = '') {
+  const b = el('button', label, cls);
+  b.type = 'button';
+  b.onclick = fn;
+  return b;
+}
+function row(i, title, sub, fn) {
+  const b = button('', fn, 'row'),
+    d = el('div', title);
+  icon(b, i);
+  if (sub) d.append(el('small', sub));
+  b.append(d);
+  body.append(b);
+  return b;
+}
+function primary(s, f) {
+  body.append(button(s, f, 'primary'));
+}
+let decide = null;
+function close() {
+  if (decide) {
+    decide(false);
+    decide = null;
+  }
+  modal.close();
+}
+modal.addEventListener('cancel', (e) => {
+  e.preventDefault();
+  close();
+});
+function approval(title, description, label, preview = '', img = '') {
+  if (modal.open) return Promise.resolve(false);
+  panel(title);
+  note(description);
+  if (img) {
+    const n = el('img');
+    n.src = img;
+    n.alt = 'Capture to send';
+    body.append(n);
+  }
+  if (preview) body.append(el('div', preview, 'preview'));
+  return new Promise((resolve) => {
+    body.append(button('Cancel', close));
+    primary(label, () => {
+      resolve(true);
+      close();
+    });
+    decide = resolve;
+  });
+}
+function showChat() {
+  const visible = items.length > 0;
+  $('welcome').hidden = visible;
+  chat.hidden = !visible;
+  orb.refresh();
+  chat.scrollTop = chat.scrollHeight;
+}
+function draw(m) {
+  const n = el('section', null, 'msg' + (m.mine ? ' mine' : '')),
+    p = el('p', m.text);
+  if (m.mine) n.append(p);
+  else {
+    const logo = el('span', null, 'avatar');
+    logo.setAttribute('aria-label', 'Aether');
+    icon(logo, 'wave');
+    const d = el('div'),
+      copy = button('', async () => {
+        try {
+          await navigator.clipboard.writeText(m.text);
+          notify('Reply copied.');
+        } catch {
+          notify('Select the text to copy it.');
+        }
+      });
+    copy.title = 'Copy reply';
+    icon(copy, 'copy');
+    d.append(p, copy);
+    n.append(logo, d);
+  }
+  chat.append(n);
+  showChat();
+  return p;
+}
+function add(text, mine = false) {
+  const m = { text, mine };
+  items.push(m);
+  return { node: draw(m), m };
+}
+function say(text) {
+  add(text);
+  if (!speech || live || !window.speechSynthesis) return;
+  const voice = speechSynthesis.getVoices().find((v) => v.localService && v.lang.startsWith('en'));
+  if (!voice) return;
+  const u = new SpeechSynthesisUtterance(text.slice(0, 1200));
+  u.voice = voice;
+  speechSynthesis.cancel();
+  speechSynthesis.speak(u);
+}
+function setProvider(p, id = '') {
+  provider = p;
+  model = id;
+  $('model').textContent = titles[p];
+  $('sub').textContent =
+    p === 'tools'
+      ? 'Speak or type a command to get started.'
+      : p === 'codex'
+        ? 'Review each request before it goes to Codex.'
+        : 'Connected to ' + id;
+  close();
+}
+function providers() {
+  panel('Choose assistant');
+  row('grid', 'Local tools', 'Offline commands, timers and Windows apps', () => setProvider('tools'));
+  row(
+    'code',
+    'Codex',
+    status.codex ? 'CLI detected · approval before every request' : 'Needs the signed-in Codex CLI',
+    code,
+  );
+  row('wave', 'Ollama', 'Use a model installed on this computer', async () => {
+    panel('Local models');
+    note('Looking for Ollama…');
+    try {
+      const list = await request('models');
+      if (!modal.open || $('dtitle').textContent !== 'Local models') return;
+      body.replaceChildren();
+      note(
+        'Choose a local model you trust. Use a vision model for screenshots. Ollama may have its own cloud settings.',
+      );
+      if (!list.length) note('Install a local model in Ollama first.');
+      list.forEach((name) => row('wave', name, '127.0.0.1', () => setProvider('ollama', name)));
+    } catch {
+      if (!modal.open || $('dtitle').textContent !== 'Local models') return;
+      body.replaceChildren();
+      note('Start Ollama on this computer, then try again.');
+    }
+    row('down', 'Back', '', providers);
+  });
+  row(
+    'mic',
+    'Gemini Live',
+    status.gemini ? 'Voice session · online' : 'Optional · requires Voice.cmd',
+    () => {
+      close();
+      gemini();
+    },
+  );
+}
+function code() {
+  if (!status.codex) {
+    panel('Connect Codex');
+    note(
+      'Install the official Codex CLI and sign in with codex login outside Aether. Restart Aether to detect it. Never enter a password or token in chat.',
+    );
+    row('grid', 'Use local tools', '', () => setProvider('tools'));
+    return;
+  }
+  setProvider('codex');
+  box.focus();
+  notify('Codex selected. Review each prompt before sending.');
+}
+function tools() {
+  panel('Tools');
+  row('scan', 'Capture a window', 'One still image · preview before sharing', () => {
+    close();
+    capture();
+  });
+  row('timer', 'Set a timer', 'Choose a preset or duration', timer);
+  row('grid', 'Launch an app', 'Windows · confirmation required', apps);
+  row('monitor', 'System summary', 'Operating system and memory', () => {
+    close();
+    local('system info');
+  });
+  row('mic', 'Voice options', 'Choose local dictation or Gemini Live', voiceMenu);
+  row('code', 'Choose assistant', 'Local tools, Codex or Ollama', providers);
+}
+function sessionsMenu() {
+  panel('Session history');
+  note('In memory only. Reloading the app clears this list.');
+  for (const list of sessions)
+    row(
+      'history',
+      list[0]?.text.slice(0, 68) || 'New session',
+      list.length + ' messages' + (list === items ? ' · current' : ''),
+      () => {
+        stop();
+        remove();
+        items = list;
+        chat.replaceChildren();
+        items.forEach(draw);
+        showChat();
+        box.value = '';
+        resize();
+        close();
+      },
+    );
+  body.append(
+    button('Clear all sessions', () => {
+      stop();
+      sessions = [[]];
+      items = sessions[0];
+      reset();
+      close();
+    }),
+  );
+}
+function reset() {
+  stop();
+  remove();
+  chat.replaceChildren();
+  showChat();
+  box.value = '';
+  resize();
+}
+function fresh() {
+  if (items.length) {
+    items = [];
+    sessions.unshift(items);
+  }
+  reset();
+  box.focus();
+}
+function settings() {
+  panel('Settings');
+  row('wave', 'Core color', ['Iris', 'Ember', 'Lagoon'][orb.palette], () => {
+    orb.color((orb.palette + 1) % 3);
+    settings();
+  });
+  row('mini', 'Animation', orb.motionOn ? 'On' : 'Off', () => {
+    orb.motion(!orb.motionOn);
+    settings();
+  });
+  row('mic', 'Voice input', 'Windows or Gemini Live', voiceMenu);
+  row('volume', 'Read replies aloud', speech ? 'On · local voice' : 'Off', () => {
+    sound();
+    settings();
+  });
+  row('history', 'Session history', 'Temporary · clear conversations', sessionsMenu);
+  note(
+    'No analytics. No saved chat log. App preferences reset when you reload. Online services have their own data policies.',
+  );
+}
+function help() {
+  panel('Quick guide');
+  note(
+    'Local tools understand commands like “What time is it?”, “set a timer for 5 minutes”, “open Notepad” and “system info”.',
+  );
+  note(
+    'For broader questions, choose Codex or Ollama from the top menu. Only the current message and any attached preview are submitted. Include the relevant code in the prompt.',
+  );
+  note(
+    'Space opens voice options when the message box is unfocused. Esc stops work. A timer runs while this window stays open.',
+  );
+  row('grid', 'Browse tools', '', tools);
+}
+function sound() {
+  if (!window.speechSynthesis) return notify('Speech output is unavailable.');
+  const b = $('sound');
+  speech = !speech;
+  if (!speech) speechSynthesis.cancel();
+  b.title = speech ? 'Mute replies' : 'Read replies aloud';
+  icon(b, speech ? 'volume' : 'mute');
+  notify(
+    speech
+      ? speechSynthesis.getVoices().some((v) => v.localService && v.lang.startsWith('en'))
+        ? 'Local voice enabled.'
+        : 'No local English voice detected.'
+      : 'Spoken replies off.',
+  );
+}
+function apps() {
+  panel('Launch an app');
+  if (!status.win) note('The native app launcher is available on Windows.');
+  for (const name of status.apps || [])
+    row('grid', name, 'Open on this PC', () => {
+      close();
+      launch(name);
+    });
+}
+async function launch(name) {
+  if (
+    !(await approval(
+      'Open ' + name + '?',
+      'Launch this Windows application now. No text or screenshot will be passed to it.',
+      'Open app',
+    ))
+  )
+    return;
+  try {
+    await request('open', { name, confirm: true });
+    say('Started ' + name + '.');
+  } catch {
+    say('Unable to launch ' + name + '.');
+  }
+}
+function timer() {
+  panel('Set a timer');
+  for (const n of [5, 15, 25])
+    row('timer', n + ' minutes', n === 25 ? 'Focus session' : '', () => {
+      close();
+      startTimer(n * 60);
+    });
+  const input = el('input');
+  input.type = 'number';
+  input.min = '1';
+  input.max = '1440';
+  input.placeholder = 'Custom minutes (1–1440)';
+  input.required = true;
+  input.setAttribute('aria-label', 'Custom minutes');
+  body.append(input);
+  primary(expiry ? 'Replace timer' : 'Start timer', () => {
+    if (input.reportValidity()) {
+      close();
+      startTimer(+input.value * 60);
+    }
+  });
+}
+function cancelTimer() {
+  clearInterval(tick);
+  expiry = 0;
+  $('timebox').hidden = true;
+}
+function startTimer(seconds) {
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 86400)
+    return notify('Choose 1 second to 24 hours.');
+  cancelTimer();
+  expiry = Date.now() + seconds * 1000;
+  $('timebox').hidden = false;
+  const update = () => {
+    const left = Math.ceil((expiry - Date.now()) / 1000);
+    $('count').textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0');
+    if (left <= 0) {
+      cancelTimer();
+      say('Time’s up!');
+      notify('Timer finished.');
+    }
+  };
+  tick = setInterval(update, 250);
+  update();
+}
+async function local(text) {
+  const q = text
+    .trim()
+    .toLowerCase()
+    .replace(/[.?!]+$/, '');
+  const t = q.match(
+    /^(?:set (?:a )?timer (?:for )?|timer )?(\d+) ?(s|seconds?|m|minutes?|h|hours?)(?: timer)?$/,
+  );
+  if (t) {
+    startTimer(+t[1] * { s: 1, m: 60, h: 3600 }[t[2][0]]);
+    return;
+  }
+  if (/^(cancel|stop) timer$/.test(q)) {
+    cancelTimer();
+    return say('Timer cleared.');
+  }
+  if (q.includes('timer')) return timer();
+  if (/^(open|launch) /.test(q)) {
+    const name = status.apps?.find((a) => q.endsWith(' ' + a.toLowerCase()));
+    return name ? launch(name) : apps();
+  }
+  if (q === 'system info' || q.includes('memory')) {
+    const s = await request('status'),
+      gb = (n) => (n / 2 ** 30).toFixed(1);
+    return say(
+      (s.win ? 'Windows' : s.platform) +
+        ' · ' +
+        gb(s.free) +
+        ' GB free of ' +
+        gb(s.total) +
+        ' GB memory.',
+    );
+  }
+  if (/\b(time|date|today|day)\b/.test(q))
+    return say(new Date().toLocaleString(undefined, { dateStyle: 'full', timeStyle: 'short' }));
+  if (['hello', 'hi', 'hey', 'namaste'].includes(q))
+    return say(
+      'Hi! I can start a timer, check memory or open a Windows app. Choose a model above for AI chat.',
+    );
+  if (q === 'help') return help();
+  if (q === 'capture screen' || q === 'screenshot') return capture();
+  say(
+    'Local tools handle timers, time, memory and app launches. Choose Codex or Ollama for open-ended questions.',
+  );
+}
+function remove() {
+  attachment = '';
+  $('attach').hidden = true;
+  $('attach').querySelector('img').removeAttribute('src');
+}
+async function capture() {
+  if (task) return notify('Stop the current task before capturing.');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    const v = el('video');
+    v.muted = true;
+    v.srcObject = stream;
+    await v.play();
+    const c = el('canvas'),
+      s = Math.min(1, 1440 / Math.max(v.videoWidth, v.videoHeight));
+    c.width = Math.round(v.videoWidth * s);
+    c.height = Math.round(v.videoHeight * s);
+    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    const image = c.toDataURL('image/jpeg', 0.81);
+    if (!image.startsWith('data:image/jpeg')) throw Error();
+    attachment = image;
+    $('attach').hidden = false;
+    $('attach').querySelector('img').src = image;
+    box.focus();
+    notify('Captured one frame. Review before sending.');
+  } catch {
+    notify('Capture canceled or unavailable.');
+  } finally {
+    stream?.getTracks().forEach((track) => track.stop());
+  }
+}
+function resize() {
+  box.rows = Math.min(4, Math.max(1, box.value.split('\n').length));
+  $('send').hidden = !box.value.trim() || !!task;
+  $('mic').classList.toggle('small', !$('send').hidden);
+  orb.refresh();
+}
+function running(message) {
+  $('active').hidden = !message;
+  $('state').textContent = message;
+  const b = $('mic');
+  b.title = message ? 'Stop' : 'Voice input';
+  icon(b, message ? 'stop' : 'mic');
+  b.classList.toggle('busy', !!message);
+  $('sub').textContent =
+    message ||
+    {
+      tools: 'Speak or type a command to get started.',
+      codex: 'Review each request before it goes to Codex.',
+      ollama: 'Connected to ' + model,
+    }[provider];
+  orb.energy(message ? 0.45 : 0);
+  resize();
+}
+function begin(label) {
+  const ctrl = (task = new AbortController());
+  running(label);
+  return ctrl;
+}
+function stop() {
+  const wasLive = live;
+  task?.abort();
+  task = null;
+  relay?.abort();
+  relay = null;
+  live = false;
+  liveId = null;
+  window.speechSynthesis?.cancel();
+  running('');
+  if (wasLive) request('stop').catch(() => {});
+  if (modal.open) close();
+}
+async function submit() {
+  const text = box.value.trim();
+  if (!text || task || cloudPending) return;
+  const mode = provider,
+    img = attachment;
+  if (mode === 'tools' && img) {
+    providers();
+    return;
+  }
+  if (mode === 'codex' || img) {
+    cloudPending = true;
+    const ok = await approval(
+      mode === 'codex' ? 'Send to Codex?' : 'Use this capture?',
+      mode === 'codex'
+        ? 'This prompt and any image below go to your configured Codex service. Usage limits or charges may apply. Remove secrets first.'
+        : 'The prompt and image below go to your Ollama server. Check its privacy settings first.',
+      'Send to ' + titles[mode],
+      text,
+      img,
+    );
+    cloudPending = false;
+    if (!ok) return;
+  }
+  box.value = '';
+  remove();
+  resize();
+  add(text, true);
+  if (mode === 'tools') return local(text).catch(() => notify('Local service disconnected.'));
+  const ctrl = begin('Asking ' + titles[mode] + '…');
+  try {
+    const answer = await request(
+      mode,
+      { prompt: text, model, confirm: true, image: img ? img.split(',')[1] : undefined },
+      ctrl.signal,
+    );
+    if (!ctrl.signal.aborted) say(answer.result);
+  } catch (e) {
+    if (!ctrl.signal.aborted) say(e.message);
+  } finally {
+    if (task === ctrl) stopTask();
+  }
+}
+function stopTask() {
+  task = null;
+  running('');
+}
+function voiceMenu() {
+  if (task) return stop();
+  panel('Voice input');
+  row('mic', 'Windows dictation', 'One phrase · review the text before sending', async () => {
+    if (!status.win) {
+      panel('Windows dictation');
+      note('Requires Windows and an installed speech recognition language pack.');
+      return;
+    }
+    close();
+    const ctrl = begin('Listening on Windows…');
+    try {
+      const r = await request('dictate', {}, ctrl.signal);
+      if (!ctrl.signal.aborted) {
+        box.value = r.result;
+        box.focus();
+        resize();
+      }
+    } catch (e) {
+      if (!ctrl.signal.aborted) notify(e.message);
+    } finally {
+      if (task === ctrl) stopTask();
+    }
+  });
+  row('wave', 'Gemini Live', 'Two-way audio · Google API usage may cost money', () => {
+    close();
+    gemini();
+  });
+}
+async function voiceApp(p, ctrl) {
+  let result = 'Unavailable or declined.';
+  if (!modal.open && status.apps?.includes(p.app)) {
+    liveId = p.id;
+    const open = await approval(
+      'Open ' + p.app + '?',
+      'Gemini requested this Windows app. Only the launch status will be returned to Google.',
+      'Open app',
+    );
+    if (liveId !== p.id || ctrl.signal.aborted) return;
+    if (open) {
+      try {
+        await request('open', { name: p.app, confirm: true }, ctrl.signal);
+        result = 'Launched.';
+      } catch {
+        result = 'Launch failed.';
+      }
+    }
+    liveId = null;
+  }
+  await request('answer', { id: p.id, result }, ctrl.signal);
+}
+async function handoff(p, ctrl) {
+  if (modal.open || !status.codex)
+    return request('answer', { id: p.id, result: 'Codex unavailable.' }, ctrl.signal);
+  liveId = p.id;
+  const ok = await approval(
+    'Ask Codex by voice?',
+    'Send the following text to Codex? Its answer stays here unless you separately approve sharing it with Google. Usage may apply.',
+    'Ask Codex',
+    p.question,
+  );
+  if (liveId !== p.id || ctrl.signal.aborted) return;
+  let result = 'The user declined or the request failed.';
+  if (ok) {
+    relay = new AbortController();
+    running('Waiting for Codex…');
+    try {
+      const r = await request('codex', { prompt: p.question, confirm: true }, relay.signal);
+      if (liveId !== p.id || ctrl.signal.aborted) return;
+      add(r.result);
+      const excerpt = r.result.slice(0, 12000);
+      if (
+        await approval(
+          'Read the answer aloud?',
+          'Send this answer to Google for Gemini Live to summarize.',
+          'Share with Gemini',
+          excerpt,
+        )
+      )
+        result = excerpt;
+      else result = 'The answer is visible locally. No answer shared.';
+    } catch {
+      if (liveId === p.id) notify('Codex unavailable.');
+    }
+  }
+  if (liveId !== p.id || ctrl.signal.aborted) return;
+  liveId = null;
+  relay = null;
+  running('Gemini Live · mic on');
+  await request('answer', { id: p.id, result }, ctrl.signal);
+}
+async function gemini() {
+  if (task) return;
+  if (!status.gemini) {
+    panel('Set up Gemini Live');
+    note(
+      'On Windows, close this app and run Voice.cmd. Enter your Google Gemini API key only in its hidden local prompt. Never paste it in chat or commit it to GitHub.',
+    );
+    note('Without a key you can still use Windows dictation and local commands.');
+    return;
+  }
+  if (
+    !(await approval(
+      'Start Gemini Live?',
+      'Microphone audio streams to Google until you press Stop or the session ends (15 minutes maximum). API charges may apply. No screen capture is included. Keep the mic away from private conversations. Use headphones for clearer interruptions.',
+      'Connect microphone',
+    ))
+  )
+    return;
+  window.speechSynthesis?.cancel();
+  const ctrl = begin('Connecting to Gemini…');
+  live = true;
+  let user, assistant;
+  function event(p) {
+    if (ctrl.signal.aborted) return;
+    if (p.ready) running('Gemini Live · mic on');
+    if (p.lost) {
+      stop();
+      notify('Audio connection lost.');
+      return;
+    }
+    if (p.end || p.interrupt) {
+      user = assistant = null;
+    }
+    if (p.user || p.reply) {
+      const rec = p.user ? (user ??= add('', true)) : (assistant ??= add(''));
+      rec.m.text += p.user || p.reply;
+      rec.node.textContent = rec.m.text;
+      showChat();
+    }
+    if (p.cancel && p.cancel === liveId) {
+      relay?.abort();
+      liveId = null;
+      close();
+      running('Gemini Live · mic on');
+    }
+    if (p.app) voiceApp(p, ctrl).catch(() => notify('App request unavailable.'));
+    if (p.question)
+      handoff(p, ctrl).catch(() => {
+        if (!ctrl.signal.aborted) {
+          stop();
+          notify('Voice handoff stopped. Check for credentials in the reply.');
+        }
+      });
+  }
+  try {
+    await startLive({ request, signal: ctrl.signal, event, energy: orb.energy });
+  } catch (e) {
+    if (!ctrl.signal.aborted) notify(e.message);
+  } finally {
+    if (task === ctrl) stop();
+  }
+}
+async function compact() {
+  if (pip && !pip.closed) {
+    pip.close();
+    return;
+  }
+  if (!window.documentPictureInPicture)
+    return notify('Compact mode needs a browser with Document Picture-in-Picture.');
+  try {
+    pip = await documentPictureInPicture.requestWindow({ width: 410, height: 470 });
+    const root = document.querySelector('main'),
+      rail = document.querySelector('aside');
+    const css = new pip.CSSStyleSheet();
+    css.replaceSync(Array.from(document.styleSheets[0].cssRules, (r) => r.cssText).join('\n'));
+    pip.document.adoptedStyleSheets = [css];
+    pip.document.body.append(root, modal);
+    const restore = button('Restore', () => pip.close());
+    root.querySelector('.right').prepend(restore);
+    pip.document.addEventListener('click', click);
+    pip.document.addEventListener('keydown', keys);
+    const back = button('Restore Aether', () => pip.close(), 'primary');
+    rail.after(back);
+    pip.addEventListener(
+      'pagehide',
+      () => {
+        restore.remove();
+        back.remove();
+        rail.after(root);
+        document.body.append(modal);
+        orb.refresh();
+      },
+      { once: true },
+    );
+  } catch {
+    notify('Compact mode is unavailable here.');
+  }
+}
+const actions = {
+  model: providers,
+  tools,
+  help,
+  settings,
+  new: fresh,
+  home: () => {
+    if (items.length) fresh();
+    else box.focus();
+  },
+  history: sessionsMenu,
+  sound,
+  mini: compact,
+  screen: capture,
+  remove,
+  code,
+  timer,
+  cancelTimer,
+  mic: voiceMenu,
+  close,
+  stop,
+};
+function click(event) {
+  const a = event.target.closest('[data-act]')?.dataset.act;
+  if (task && a && !['stop', 'mic', 'close', 'new', 'sound', 'mini'].includes(a))
+    return notify('Stop the active task first.');
+  if (a && Object.hasOwn(actions, a)) actions[a]();
+}
+function keys(e) {
+  if (e.key === 'Escape') {
+    e.preventDefault();
+    stop();
+    return;
+  }
+  if (modal.open || task) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    tools();
+  }
+  if (e.code === 'Space' && !e.repeat && !e.target.closest('input,textarea,button')) {
+    e.preventDefault();
+    voiceMenu();
+  }
+}
+document.addEventListener('click', click);
+document.addEventListener('keydown', keys);
+modal.addEventListener('click', (e) => {
+  if (e.target === modal) close();
+});
+box.oninput = resize;
+box.onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+    e.preventDefault();
+    submit();
+  }
+};
+$('compose').onsubmit = (e) => {
+  e.preventDefault();
+  submit();
+};
+window.addEventListener('pagehide', stop);
+window.speechSynthesis?.getVoices();
+try {
+  status = await request('status');
+  setInterval(() => request('ping').catch(() => notify('Service stopped. Relaunch Aether.')), 45000);
+} catch {
+  notify('Launch Aether from Start.cmd or node server.mjs.');
+}

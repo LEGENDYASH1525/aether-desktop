@@ -1,0 +1,232 @@
+import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { platform, totalmem, freemem } from 'node:os';
+import {
+  askCodex,
+  askLocal,
+  childEnv,
+  codexCommand,
+  dictate,
+  liveSession,
+  models,
+  openApp,
+  programs,
+} from './providers.mjs';
+
+const win = platform() === 'win32';
+const assets = ['index.html', 'style.css', 'app.js', 'orb.js', 'voice.js', 'mic.js', 'mark.svg'];
+const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' };
+const types = new Map(assets.map((n) => ['/' + n, mime[n.split('.')[1]]]));
+const b64 = (s) => typeof s === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
+const errors = {
+  codex: 'Codex could not answer. Check your Codex CLI version, sign-in and usage limits.',
+  ollama: 'Check that Ollama is running and the selected model supports your input.',
+  models: 'No local Ollama service detected on port 11434.',
+  open: 'Windows could not start that app.',
+  dictate: 'No speech recognized. Check the Windows speech language pack and microphone.',
+  live: 'Voice connection unavailable. Check your Gemini key.',
+};
+
+export function start({ key = '', onLaunch = () => {}, serveVoice = liveSession } = {}) {
+  const token = randomBytes(32).toString('hex');
+  let origin,
+    live,
+    last = Date.now(),
+    busy = false;
+  const server = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), geolocation=(), microphone=(self), display-capture=(self)',
+    );
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; img-src 'self' data:; connect-src 'self'",
+    );
+    function json(code, obj) {
+      if (res.destroyed || res.writableEnded) return;
+      res.writeHead(code, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(obj));
+    }
+    const deny = () => json(403, { error: 'Reopen Aether from the launcher.' });
+    if ('http://' + req.headers.host !== origin) return deny();
+    if (req.method === 'GET') {
+      const path = req.url === '/' ? '/index.html' : req.url;
+      if (!types.has(path)) return json(404, {});
+      try {
+        const file = readFileSync(new URL('./ui' + path, import.meta.url));
+        res.writeHead(200, { 'Content-Type': types.get(path) + '; charset=utf-8' });
+        res.end(file);
+      } catch {
+        json(404, {});
+      }
+      return;
+    }
+    if (
+      req.method !== 'POST' ||
+      req.headers.origin !== origin ||
+      req.headers.authorization !== 'Bearer ' + token ||
+      req.headers['content-type'] !== 'application/json'
+    )
+      return deny();
+    const action = req.url.slice(1);
+    last = Date.now();
+    const controller = new AbortController();
+    res.once('close', () => controller.abort());
+    const signal = controller.signal;
+    try {
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 2400000) return json(413, { error: 'Capture too large. Choose a smaller window.' });
+        chunks.push(chunk);
+      }
+      const d = JSON.parse(Buffer.concat(chunks).toString());
+      if (!d || typeof d !== 'object') return deny();
+      // A last check for a few common pasted credentials. Never log rejected text.
+      if (
+        [d.prompt, d.result].some(
+          (x) =>
+            typeof x === 'string' &&
+            ((key && x.includes(key)) ||
+              /(?:AIza[\w-]{32,}|sk-[\w-]{24,}|gh[pousr]_[\w]{30,}|github_pat_[\w]{25,}|-----BEGIN [^\n]*PRIVATE KEY-----)/.test(
+                x,
+              )),
+        )
+      )
+        return json(400, { error: 'Possible credential detected. Remove secrets and try again.' });
+      switch (action) {
+        case 'status':
+          return json(200, {
+            win,
+            platform: platform(),
+            codex: !!codexCommand(),
+            gemini: !!key,
+            apps: win ? [...programs.keys()] : [],
+            free: freemem(),
+            total: totalmem(),
+          });
+        case 'ping':
+          return json(200, { ok: true });
+        case 'models':
+          return json(200, await models());
+        case 'open':
+          if (!programs.has(d.name) || d.confirm !== true) return deny();
+          return json(200, await openApp(d.name));
+        case 'dictate':
+        case 'ollama':
+        case 'codex': {
+          if (busy) return json(409, { error: 'A task is still running.' });
+          if (
+            action !== 'dictate' &&
+            (typeof d.prompt !== 'string' ||
+              !d.prompt.trim() ||
+              d.prompt.length > 22000 ||
+              (d.image !== undefined && (!b64(d.image) || !d.image.startsWith('/9j/'))))
+          )
+            return deny();
+          if (action === 'codex' && d.confirm !== true) return deny();
+          busy = true;
+          try {
+            const result = await (action === 'dictate'
+              ? dictate(signal)
+              : action === 'ollama'
+                ? askLocal(d.model, d.prompt, d.image, signal)
+                : askCodex(d.prompt, d.image, signal));
+            return json(200, { result });
+          } finally {
+            busy = false;
+          }
+        }
+        case 'live': {
+          if (live || !key || !d.confirm) return deny();
+          res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.flushHeaders();
+          const session = serveVoice(
+            key,
+            (p) => res.write(JSON.stringify(p) + '\n'),
+            () => {
+              if (live === session) live = null;
+              res.end();
+            },
+          );
+          live = session;
+          res.once('close', () => session.stop());
+          return;
+        }
+        case 'audio':
+          if (!live || !b64(d.data) || d.data.length > 32000) return deny();
+          live.audio(d.data);
+          return json(200, { ok: true });
+        case 'answer':
+          if (!live || typeof d.result !== 'string') return deny();
+          live.respond(d.id, d.result);
+          return json(200, { ok: true });
+        case 'stop':
+          live?.stop();
+          return json(200, { ok: true });
+        default:
+          return json(404, { error: 'Unknown action' });
+      }
+    } catch {
+      if (res.headersSent) res.end();
+      else json(400, { error: Object.hasOwn(errors, action) ? errors[action] : 'Request failed.' });
+    }
+  });
+  const idle = setInterval(() => {
+    if (!busy && !live && Date.now() - last > 180000) server.close();
+  }, 30000);
+  idle.unref();
+  server.on('close', () => {
+    clearInterval(idle);
+    live?.stop();
+  });
+  return server.listen(0, '127.0.0.1', () => {
+    origin = 'http://127.0.0.1:' + server.address().port;
+    onLaunch(origin + '/#' + token);
+  });
+}
+
+function launch(url) {
+  const fallback = () => console.log('Private launch link (do not share):\n' + url);
+  if (process.argv.includes('--no-open')) return fallback();
+  let exe = platform() === 'darwin' ? '/usr/bin/open' : 'xdg-open',
+    args = [url];
+  if (win) {
+    const files = ['ProgramFiles(x86)', 'ProgramFiles', 'LOCALAPPDATA'].flatMap((k) =>
+      ['Microsoft/Edge', 'Google/Chrome', 'BraveSoftware/Brave-Browser'].map((dir, i) =>
+        join(
+          process.env[k] || '',
+          '' + dir,
+          'Application',
+          ['msedge.exe', 'chrome.exe', 'brave.exe'][i],
+        ),
+      ),
+    );
+    exe = files.find((x) => existsSync(x));
+    if (!exe) return fallback();
+    args = ['--app=' + url, '--window-size=1220,820'];
+  }
+  const proc = spawn(exe, args, { env: childEnv(), detached: true, stdio: 'ignore' });
+  proc.on('error', fallback);
+  proc.on('exit', (code) => {
+    if (code) fallback();
+  });
+  proc.unref();
+}
+
+if (import.meta.main ?? (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)) {
+  if (+process.versions.node.split('.')[0] < 24) throw Error('Install Node.js 24 LTS or newer.');
+  const key = process.env.GEMINI_API_KEY || '';
+  delete process.env.GEMINI_API_KEY;
+  console.log('Aether is running locally. Close this console to stop it.');
+  start({ key, onLaunch: launch });
+}

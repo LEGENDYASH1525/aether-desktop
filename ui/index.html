@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Aether · Desktop assistant</title>
+    <link rel="icon" href="mark.svg" />
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="app.js"></script>
+  </head>
+  <body>
+    <aside>
+      <button class="logo" data-act="home" title="Aether home">
+        <img width="35" height="35" src="mark.svg" alt="Aether" />
+      </button>
+      <nav>
+        <button data-act="home" data-i="wave" class="selected" title="Assistant"></button>
+        <button data-act="history" data-i="history" title="Session history"></button>
+        <button data-act="tools" data-i="grid" title="Tools"></button>
+        <button data-act="screen" data-i="scan" title="Capture a window"></button>
+      </nav>
+      <nav>
+        <button data-act="help" data-i="help" title="Quick guide"></button>
+        <button data-act="settings" data-i="settings" title="Settings"></button>
+      </nav>
+    </aside>
+    <main>
+      <header>
+        <b class="word">Aether</b>
+        <button data-act="model" class="pill" title="Choose assistant">
+          <i></i><span id="model">Local tools</span><span data-i="down"></span>
+        </button>
+        <div class="right">
+          <button id="sound" data-act="sound" data-i="mute" title="Read replies aloud"></button>
+          <button data-act="mini" data-i="mini" title="Compact view"></button>
+          <button data-act="new" class="new" title="New session">
+            <span data-i="plus"></span><span>New session</span>
+          </button>
+        </div>
+      </header>
+      <section id="stage">
+        <canvas id="orb" aria-hidden="true"></canvas>
+        <div id="welcome">
+          <h1>How can I help?</h1>
+          <p id="sub">Speak or type a command to get started.</p>
+          <div class="chips">
+            <button data-act="screen"><span data-i="monitor"></span>Capture screen</button>
+            <button data-act="timer"><span data-i="timer"></span>Set a timer</button>
+            <button data-act="code"><span data-i="code"></span>Ask Codex</button>
+          </div>
+        </div>
+        <article id="chat" hidden aria-live="polite" aria-label="Conversation"></article>
+      </section>
+      <section class="dock">
+        <div id="active" hidden>
+          <div class="equal"></div>
+          <span id="state"></span><button data-act="stop">Stop</button>
+        </div>
+        <div id="attach" hidden>
+          <img alt="Selected screenshot" /><span>Local preview</span
+          ><button data-act="remove" title="Remove capture" data-i="x"></button>
+        </div>
+        <form id="compose">
+          <button type="button" data-act="tools" data-i="plus" class="add" title="Add tools"></button>
+          <textarea
+            aria-label="Message Aether"
+            rows="1"
+            id="prompt"
+            placeholder="Ask Aether anything..."
+            autocomplete="off"
+            spellcheck="false"
+            maxlength="12000"
+          ></textarea>
+          <button type="button" data-act="mic" data-i="mic" id="mic" title="Voice input"></button>
+          <button id="send" data-i="up" title="Send" hidden></button>
+        </form>
+        <div class="hints">
+          <span><kbd>Space</kbd> Talk</span><em></em><span><kbd>Ctrl</kbd><kbd>K</kbd> Tools</span
+          ><em></em><span><kbd>Esc</kbd> Stop</span>
+        </div>
+      </section>
+      <div id="timebox" hidden>
+        <span data-i="timer"></span><span id="count"></span
+        ><button data-act="cancelTimer" data-i="x" title="Cancel timer"></button>
+      </div>
+      <div id="toast" role="status" hidden></div>
+    </main>
+    <dialog aria-labelledby="dtitle">
+      <div class="dtop">
+        <h2 id="dtitle"></h2>
+        <button data-act="close" data-i="x" title="Close"></button>
+      </div>
+      <section id="body"></section>
+    </dialog>
+  </body>
+</html>
