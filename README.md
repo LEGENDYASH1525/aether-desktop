@@ -8,6 +8,8 @@ Ask a question by voice, check the exact text before it goes to Codex, and decid
 
 ## Windows app
 
+**First time here?** [Run from source](#run-from-source-on-windows) to try local commands without an API key. The source ZIP does not include a compiled launcher. To create one, follow the [Windows build instructions](#build-the-windows-launcher).
+
 **Aether.exe** is an unsigned portable Windows x64 launcher. It uses your installed Node.js 24+ and Edge, Chrome or Brave. Open it, leave the masked field empty for local use or supply a Gemini API key for voice, and click **Open Aether**. The app extracts its own files to a separate temporary folder, runs without a console and attempts to clean up when the local service exits. The source ZIP contains the build instructions and code. No keys are included.
 
 | Say or type | Expected action |
@@ -27,7 +29,7 @@ Windows desktop commands run before the chat model when there is no attached scr
 3. Double-click **Start.cmd** in the extracted folder. Leave the console open. No API key, npm install or admin rights are required for local commands.
 4. Try **set a timer for 5 minutes**, **system info**, **open Notepad** or **what time is it?**. Open the top menu to switch providers.
 
-The launcher opens a Chromium app window backed by a service on your own computer. If the window does not open, run `node server.mjs --no-open` and open the private link from the terminal on that machine. Never share that link. Close the console to shut down. This is a source release, without a signed installer.
+The launcher opens a Chromium app window backed by a service on your own computer. If the window does not open, run `node server.mjs --no-open` and open the private link from the terminal on that machine. Never share that link. Close the console to shut down.
 
 ## Control computer
 
@@ -75,6 +77,8 @@ Online services may use a subscription allowance or incur charges. You need elig
 
 ## Development
 
+See [Contributing](CONTRIBUTING.md) for first tasks and test instructions. Maintainers can use the [Windows release checklist](RELEASE.md) to record manual results and verify the download.
+
 ```sh
 node --test test.mjs
 node server.mjs
@@ -97,4 +101,4 @@ From the source directory, install Zig 0.13.0 and ImageMagick 7 on your build ma
 
 This is an original implementation inspired by [ULTRON](https://github.com/TirthPatel006/ULTRON), [OpenDive](https://github.com/elreco/opendive), [Open Skydive](https://github.com/Valen-Team/open-skydive) and [Freefall](https://github.com/walidboulanouar/freefall). It does not bundle their source or assets. There is no unrestricted mouse, keyboard or shell agent, continuous screen streaming, or autonomous file editing. Gemini Live uses `gemini-live-1` over the v1beta WebSocket API. Model access and CLI compatibility can change.
 
-Tested with Node 24 and Chromium on Linux, including simulated provider flows. Native Windows functions and real cloud sessions still need verification. See [the security notes](SECURITY.md) and [MIT license](LICENSE).
+Tested with Node 24 and Chromium on Linux, including simulated provider flows. The maintainer has also verified Aether on Windows. Live cloud sessions remain unconfirmed. See [the security notes](SECURITY.md) and [MIT license](LICENSE).
