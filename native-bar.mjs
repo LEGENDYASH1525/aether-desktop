@@ -89,7 +89,7 @@ function Redraw {
   $hasText=$field.Text.Trim().Length -gt 0
   $hint.Visibility=if($hasText -or $review.IsVisible){'Collapsed'}else{'Visible'}
   if($script:active){
-    $hint.Text='Stop session'
+    $hint.Text=$script:liveStatus
     $mic.ToolTip='Stop'
   }elseif($hasText){
     $mic.ToolTip='Send app name'
@@ -128,11 +128,12 @@ $timer.Add_Tick({
     if($script:pending.IsCompleted){
       $flags=$script:pending.GetAwaiter().GetResult()
       if($null -eq $flags){$win.Close();return}
-      if($flags -match '^[01]{4}$'){
+      if($flags -match '^[01]{3}[0-9]$'){
         $script:active=$flags[0] -eq '1'
         $waiting=$flags[1] -eq '1'
         $script:motion=$flags[2] -eq '1'
-        $script:loud=$flags[3] -eq '1'
+        $script:loud=$flags[3] -in '1','4','8'
+        $script:liveStatus=@('Session active','Session active','Connecting','Listening','Hearing sound','Mic muted','Working','Check microphone','Speaking','Buffering audio')[[int]([string]$flags[3])]
         $field.IsReadOnly=$script:active
         $field.Visibility=if($waiting){'Collapsed'}else{'Visible'}
         $review.Visibility=if($waiting){'Visible'}else{'Collapsed'}
@@ -155,7 +156,7 @@ try{ [void]$win.ShowDialog() } finally { $timer.Stop(); $reader.Dispose() }
 `;
 
 export function parseEvent(line) {
-  if (['ready', 'stop', 'mic', 'focus'].includes(line)) return { action: line };
+  if (['ready', 'stop', 'mic', 'focus', 'hotkey-busy'].includes(line)) return { action: line };
   if (!/^app:[A-Za-z0-9+/]{1,760}={0,2}$/.test(line)) return null;
   const value = Buffer.from(line.slice(4), 'base64').toString('utf8').trim();
   return value && value.length <= 140 && !/[\x00-\x1f]/.test(value) ? { action: 'app', value } : null;
@@ -204,7 +205,7 @@ export function startBar(send, finish) {
   return {
     close,
     update(flags) {
-      if (!closed && typeof flags === 'string' && /^[01]{4}$/.test(flags))
+      if (!closed && typeof flags === 'string' && /^[01]{3}[0-9]$/.test(flags))
         proc.stdin.write(flags + '\n');
     },
   };

@@ -111,12 +111,33 @@ export class AppCatalog {
   #entries = null;
   #failed = false;
   #picking = false;
+  #loading = null;
   #register(entry) {
     const id = randomUUID();
     this.#targets.set(id, entry);
     return { id, name: entry.name, kind: entry.kind, detail: entry.target };
   }
   async list(signal, refresh = false) {
+    if (this.#loading) {
+      try {
+        await this.#loading;
+      } catch {
+        signal.throwIfAborted();
+      }
+      signal.throwIfAborted();
+      if (this.#entries && !refresh)
+        return { entries: [...this.#manual, ...this.#entries], limited: this.#failed };
+      if (this.#loading) return this.list(signal, refresh);
+    }
+    const load = this.#scan(signal, refresh);
+    this.#loading = load;
+    try {
+      return await load;
+    } finally {
+      if (this.#loading === load) this.#loading = null;
+    }
+  }
+  async #scan(signal, refresh) {
     if (process.platform !== 'win32') throw Error('Windows only');
     if (!this.#entries || refresh) {
       let found = [];

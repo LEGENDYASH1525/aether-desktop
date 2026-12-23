@@ -40,3 +40,14 @@ node_modules/
 !/control.h
 !/build-windows.mjs
 dist/
+!/ui/steps.js
+!/ui/live-screen.js
+!/access.mjs
+!/assist.h
+!/TESTING.md
+
+!/qa/
+!/qa/browser.py
+!/qa/simulated.mjs
+
+!/LAUNCH.md

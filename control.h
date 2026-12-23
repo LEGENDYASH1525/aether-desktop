@@ -2,12 +2,14 @@
 // the same flags and actions used by the PowerShell interface in source mode.
 #include <wincrypt.h>
 
-static HWND entry;
+static HWND entry,previousApp;
+static DWORD previousPid;
 static WNDPROC savedEdit;
 static HANDLE hIn, hOut;
 static HFONT font;
 static HBRUSH surface;
-static int active, reviewing, motion=1, loud, phase;
+static int active, reviewing, motion=1, loud, phase, voiceMode;
+static const wchar_t *voiceLabels[] = { L"Session active",L"Session active",L"Connecting",L"Listening",L"Hearing sound",L"Mic muted",L"Working",L"Check microphone",L"Speaking",L"Buffering audio" };
 static int scale=96;
 static int u(int n) {return MulDiv(n,scale,96);}
 
@@ -25,6 +27,11 @@ static void submitBar(HWND win) {
     n=WideCharToMultiByte(CP_UTF8,0,text,n,bytes,sizeof bytes,NULL,NULL);
     DWORD size=sizeof(line)-6;
     if(n>0 && CryptBinaryToStringA((BYTE*)bytes,n,CRYPT_STRING_BASE64|CRYPT_STRING_NOCRLF,line+4,&size)){
+        // A typed shortcut belongs to the app in front before the bar took focus.
+        DWORD pid=0;
+        if(previousApp && GetForegroundWindow()==win && IsWindowVisible(previousApp) && !IsIconic(previousApp)
+           && GetWindowThreadProcessId(previousApp,&pid) && pid==previousPid)
+            SetForegroundWindow(previousApp);
         StringCchCatA(line,ARRAYSIZE(line),"\n");emitLine(win,line);
     }
     SetWindowTextW(entry,L"");
@@ -52,7 +59,9 @@ static void pollFlags(HWND win){
         if(!ReadFile(hIn,state,5,&got,NULL)||got!=5){DestroyWindow(win);return;}
         n-=5;
         active=state[0]=='1'; reviewing=state[1]=='1';
-        motion=state[2]=='1'; loud=state[3]=='1';
+        motion=state[2]=='1';
+        voiceMode=state[3]>='0'&&state[3]<='9'?state[3]-'0':0;
+        loud=voiceMode==1||voiceMode==4||voiceMode==8;
         ShowWindow(entry,(active||reviewing)?SW_HIDE:SW_SHOWNOACTIVATE);
     }
     if(motion)phase=(phase+(active?3:1))%24;
@@ -60,6 +69,13 @@ static void pollFlags(HWND win){
 }
 static LRESULT CALLBACK barProc(HWND win,UINT m,WPARAM w,LPARAM l){
     switch(m){
+    case WM_ACTIVATE:
+        if(LOWORD(w)!=WA_INACTIVE){
+            previousApp=(HWND)l;
+            previousPid=0;
+            if(previousApp)GetWindowThreadProcessId(previousApp,&previousPid);
+        }
+        break;
     case WM_CREATE:
         entry=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_VISIBLE|ES_AUTOHSCROLL,
             u(30),u(9),u(151),u(19),win,NULL,instance,NULL);
@@ -74,7 +90,20 @@ static LRESULT CALLBACK barProc(HWND win,UINT m,WPARAM w,LPARAM l){
         SetTextColor(dc,RGB(248,248,255));SetBkColor(dc,RGB(50,49,60));
         return (LRESULT)surface;
     }
-    case WM_TIMER: pollFlags(win);return 0;
+    case WM_HOTKEY:
+        if(w==1)emitLine(win,active?"stop\n":"mic\n");
+        if(w==2)emitLine(win,"stop\n");
+        return 0;
+    case WM_TIMER:{
+        static DWORD first=0;static BOOL wasDown=FALSE;
+        BOOL down=(GetAsyncKeyState(VK_ESCAPE)&0x8000)!=0;
+        if(down&&!wasDown&&active){
+            DWORD now=GetTickCount();
+            if(first&&now-first<1000){emitLine(win,"stop\n");first=0;}else first=now;
+        }
+        wasDown=down;
+        pollFlags(win);return 0;
+    }
     case WM_KEYDOWN: if(w==VK_ESCAPE)emitLine(win,"stop\n");return 0;
     case WM_LBUTTONDOWN:{
         int x=LOWORD(l);
@@ -96,7 +125,7 @@ static LRESULT CALLBACK barProc(HWND win,UINT m,WPARAM w,LPARAM l){
         if(reviewing||active){
             RECT label={u(30),0,u(184),u(36)};
             SetTextColor(dc,RGB(231,224,255));
-            DrawTextW(dc,reviewing?L"Review in Aether":L"Session active",-1,&label,DT_SINGLELINE|DT_VCENTER);
+            DrawTextW(dc,reviewing?L"Review in Aether":voiceLabels[voiceMode],-1,&label,DT_SINGLELINE|DT_VCENTER);
         }
         SelectObject(dc,oldFont);
         HPEN meter=CreatePen(PS_SOLID,u(2),active?RGB(105,243,207):RGB(194,171,255));
@@ -123,7 +152,7 @@ static LRESULT CALLBACK barProc(HWND win,UINT m,WPARAM w,LPARAM l){
         SelectObject(dc,old);DeleteObject(meter);DeleteObject(pen);
         EndPaint(win,&ps);return 0;
     }
-    case WM_DESTROY:KillTimer(win,1);PostQuitMessage(0);return 0;
+    case WM_DESTROY:UnregisterHotKey(win,1);UnregisterHotKey(win,2);KillTimer(win,1);PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(win,m,w,l);
 }
@@ -139,7 +168,7 @@ static int runBar(void){
     if(!RegisterClassW(&cls))return 1;
     RECT area;SystemParametersInfoW(SPI_GETWORKAREA,0,&area,0);
     HWND win=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,cls.lpszClassName,L"Aether controls",
-      WS_POPUP|WS_CLIPCHILDREN,area.right-u(254),area.top+u(14),u(240),u(36),NULL,NULL,instance,NULL);
+      WS_POPUP|WS_CLIPCHILDREN,(area.left+area.right-u(240))/2,area.top+u(14),u(240),u(36),NULL,NULL,instance,NULL);
     if(!win)return 1;
     SetWindowRgn(win,CreateRoundRectRgn(0,0,u(240)+1,u(36)+1,u(36),u(36)),TRUE);
     // Force the actual popup visible even with a hidden console launcher.
@@ -148,10 +177,117 @@ static int runBar(void){
     UpdateWindow(win);
     if(!IsWindowVisible(win))return 1;
     emitLine(win,"ready\n");
+    if(!RegisterHotKey(win,1,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_SPACE))emitLine(win,"hotkey-busy\n");
+    RegisterHotKey(win,2,MOD_CONTROL|MOD_ALT|MOD_NOREPEAT,VK_ESCAPE);
     MSG msg;
     while(GetMessageW(&msg,NULL,0,0)>0){
         TranslateMessage(&msg);DispatchMessageW(&msg);
     }
     DeleteObject(surface);DeleteObject(font);
+    return 0;
+}
+
+// A single layered, click-through surface. Build the antialiased sprite once.
+#include <math.h>
+static double arrowDistance(double x,double y){
+    const double xy[][2]={{3,3},{15.2,7.3},{9.2,9.5},{7.1,15.6}};
+    double best=1e8;
+    int inside=0;
+    for(int i=0,j=3;i<4;j=i++){
+        double a=xy[j][0],b=xy[j][1],dx=xy[i][0]-a,dy=xy[i][1]-b;
+        double t=((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy);
+        t=t<0?0:t>1?1:t;
+        double u=x-a-t*dx,v=y-b-t*dy;
+        if(u*u+v*v<best)best=u*u+v*v;
+        if((b>y)!=(xy[i][1]>y)&&x<a+(y-b)*dx/dy)inside=!inside;
+    }
+    return (inside?-1:1)*sqrt(best);
+}
+static void arrowPixels(DWORD *pixels,int size){
+    for(int y=0;y<size;y++)for(int x=0;x<size;x++){
+        unsigned alpha=0,color=0;
+        for(int i=0;i<4;i++)for(int j=0;j<4;j++){
+            double px=(x+(i+.5)/4)*26/size-3,py=(y+(j+.5)/4)*26/size-3;
+            double d=arrowDistance(px,py);
+            if(d<2.65){alpha+=255;color+=d<1.28?10:255;}
+            else{
+                double shadow=arrowDistance(px,py-1)-2;
+                alpha+=(unsigned)(95*exp(-shadow*shadow*.23));
+            }
+        }
+        pixels[y*size+x]=((DWORD)(alpha/16)<<24)|(color/16)*0x010101u;
+    }
+}
+// Analytic critically damped spring. Velocity survives target changes.
+static void glide(double *pos,double *velocity,double goal,double dt,double rate){
+    double offset=*pos-goal,c=*velocity+rate*offset,k=exp(-rate*dt);
+    *pos=goal+(offset+c*dt)*k;
+    *velocity=(*velocity-rate*c*dt)*k;
+}
+static int runPointer(double speed){
+    HANDLE input=GetStdHandle(STD_INPUT_HANDLE),output=GetStdHandle(STD_OUTPUT_HANDLE);
+    HWND h=CreateWindowExW(WS_EX_TOPMOST|WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,
+       L"STATIC",L"",WS_POPUP,0,0,1,1,NULL,NULL,instance,NULL);
+    if(!h)return 1;
+    HDC screen=GetDC(NULL),dc=CreateCompatibleDC(screen);
+    int size=MulDiv(26,GetDeviceCaps(screen,LOGPIXELSX),96);
+    BITMAPINFO bi={0};
+    bi.bmiHeader.biSize=sizeof(BITMAPINFOHEADER);
+    bi.bmiHeader.biWidth=size;bi.bmiHeader.biHeight=-size;
+    bi.bmiHeader.biPlanes=1;bi.bmiHeader.biBitCount=32;
+    void *bits=NULL;
+    HBITMAP bmp=CreateDIBSection(screen,&bi,DIB_RGB_COLORS,&bits,NULL,0);
+    if(!bmp||!dc||!bits)return 1;
+    arrowPixels((DWORD*)bits,size);
+    HGDIOBJ old=SelectObject(dc,bmp);
+    HMODULE lib=LoadLibraryExW(L"dwmapi.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    typedef HRESULT (WINAPI *SyncFrame)(void);
+    SyncFrame sync=lib?(SyncFrame)GetProcAddress(lib,"DwmFlush"):NULL;
+    LARGE_INTEGER freq,last,now;
+    QueryPerformanceFrequency(&freq);QueryPerformanceCounter(&last);
+    double width=GetSystemMetrics(SM_CXSCREEN)-1,height=GetSystemMetrics(SM_CYSCREEN)-1;
+    double x=width*.5,y=height*.5,vx=0,vy=0,tx=x,ty=y,rate=15;
+    DWORD stamp=GetTickCount(),avail,n;
+    BYTE cmd[5]={0};
+    BOOL moving=FALSE,visible=FALSE;
+    MSG msg;
+    POINT src={0},dest;
+    SIZE extent={size,size};
+    BLENDFUNCTION blend={AC_SRC_OVER,0,255,AC_SRC_ALPHA};
+    while(GetTickCount()-stamp<45000 && !(GetAsyncKeyState(VK_ESCAPE)&0x8000)){
+        while(PeekMessageW(&msg,NULL,0,0,PM_REMOVE))DispatchMessageW(&msg);
+        if(!PeekNamedPipe(input,NULL,0,NULL,&avail,NULL))break;
+        while(avail>=5){
+            if(!ReadFile(input,cmd,5,&n,NULL)||n!=5)goto done;
+            avail-=5;stamp=GetTickCount();
+            unsigned px=cmd[0]+256*cmd[1],py=cmd[2]+256*cmd[3];
+            if(px>10000||py>10000)goto done;
+            tx=width*px/10000;ty=height*py/10000;
+            double dist=hypot(tx-x,ty-y);
+            rate=speed*(11+14/(1+dist/160));
+            moving=TRUE;
+        }
+        QueryPerformanceCounter(&now);
+        double dt=(double)(now.QuadPart-last.QuadPart)/freq.QuadPart;last=now;
+        if(!moving){Sleep(12);continue;}
+        if(dt>.04)dt=.04;
+        glide(&x,&vx,tx,dt,rate);glide(&y,&vy,ty,dt,rate);
+        if(hypot(tx-x,ty-y)<.45 && hypot(vx,vy)<10){
+            x=tx;y=ty;vx=vy=0;moving=FALSE;
+        }
+        dest.x=(LONG)round(x)-MulDiv(size,4,26);
+        dest.y=(LONG)round(y)-MulDiv(size,4,26);
+        if(!UpdateLayeredWindow(h,screen,&dest,&extent,dc,&src,0,&blend,ULW_ALPHA))break;
+        if(!visible){
+            ShowWindow(h,SW_SHOWNOACTIVATE);
+            SetWindowPos(h,HWND_TOPMOST,0,0,0,0,SWP_NOSIZE|SWP_NOMOVE|SWP_SHOWWINDOW|SWP_NOACTIVATE);
+            visible=TRUE;
+        }
+        if(!moving&&!WriteFile(output,cmd+4,1,&n,NULL))break;
+        if(moving&&(!sync||FAILED(sync())))Sleep(8);
+    }
+done:
+    SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);ReleaseDC(NULL,screen);
+    DestroyWindow(h);if(lib)FreeLibrary(lib);
     return 0;
 }

@@ -1,4 +1,15 @@
-import { windowsAction, validName, validText } from './actions.mjs';
+import { websiteRequest } from './ui/apps.js';
+import { validControl } from './access.mjs';
+import { guidance, safeVoice, safeLanguage } from './ui/steps.js';
+import {
+  windowsAction,
+  validDirect,
+  pointerSpeed,
+  guideDesktop,
+  clearOverlays,
+  validName,
+  validText,
+} from './actions.mjs';
 import { startBar } from './native-bar.mjs';
 import { AppCatalog } from './windows.mjs';
 import { pathToFileURL } from 'node:url';
@@ -24,6 +35,8 @@ const assets = [
   'style.css',
   'app.js',
   'apps.js',
+  'steps.js',
+  'live-screen.js',
   'orb.js',
   'voice.js',
   'mic.js',
@@ -31,6 +44,23 @@ const assets = [
 ];
 const mime = { html: 'text/html', css: 'text/css', js: 'text/javascript', svg: 'image/svg+xml' };
 const types = new Map(assets.map((n) => ['/' + n, mime[n.split('.')[1]]]));
+function credentialLike(value, key) {
+  if (typeof value !== 'string') return false;
+  const check = (s) =>
+    (key && s.includes(key)) ||
+    /(?:AIza[\w-]{32,}|sk-[\w-]{24,}|gh[pousr]_[\w]{30,}|github_pat_[\w]{25,}|-----BEGIN [^\n]*PRIVATE KEY-----)/.test(
+      s,
+    );
+  if (check(value)) return true;
+  if (value.includes('%') || value.includes('+')) {
+    try {
+      return check(decodeURIComponent(value.replaceAll('+', ' ')));
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
 const b64 = (s) => typeof s === 'string' && /^[A-Za-z0-9+/]+={0,2}$/.test(s);
 const errors = {
   codex: 'Codex could not answer. Check your Codex CLI version, sign-in and usage limits.',
@@ -50,9 +80,13 @@ export function start({
   desktopAction = win ? windowsAction : null,
   serveBar = win ? startBar : null,
 } = {}) {
+  let recentMat = null;
   const catalog = new AppCatalog();
   const token = randomBytes(32).toString('hex');
-  let bar = null;
+  let bar = null,
+    liveMode = '',
+    lastFrame = 0,
+    paused = false;
   let exitTimer;
   let origin,
     live,
@@ -113,17 +147,30 @@ export function start({
       const d = JSON.parse(Buffer.concat(chunks).toString());
       if (!d || typeof d !== 'object') return deny();
       // A last check for a few common pasted credentials. Never log rejected text.
-      if (
-        [d.prompt, d.result, d.value].some(
-          (x) =>
-            typeof x === 'string' &&
-            ((key && x.includes(key)) ||
-              /(?:AIza[\w-]{32,}|sk-[\w-]{24,}|gh[pousr]_[\w]{30,}|github_pat_[\w]{25,}|-----BEGIN [^\n]*PRIVATE KEY-----)/.test(
-                x,
-              )),
-        )
-      )
+      if ([d.prompt, d.result, d.value, d.style, d.label].some((x) => credentialLike(x, key)))
         return json(400, { error: 'Possible credential detected. Remove secrets and try again.' });
+      // When guide mode is connected even a forged tool packet cannot act.
+      if (
+        live &&
+        liveMode === 'guide' &&
+        ![
+          'status',
+          'ping',
+          'depart',
+          'bar',
+          'bar-state',
+          'stop',
+          'cancel-controls',
+          'frame',
+          'pause-screen',
+          'audio',
+          'mute',
+          'live-text',
+          'mark',
+          'answer',
+        ].includes(action)
+      )
+        return deny();
       switch (action) {
         case 'depart':
           if (process.argv[2] === '--desktop') {
@@ -157,15 +204,94 @@ export function start({
         case 'choose':
           if (d.confirm !== true) return deny();
           return json(200, { item: await catalog.choose(signal) });
+        case 'cancel-controls':
+          clearOverlays();
+          return json(200, { ok: true });
+        case 'pointer-speed':
+          return pointerSpeed(d.value) ? json(200, { ok: true }) : deny();
+        case 'mark':
+          if (
+            !live ||
+            liveMode === 'audio' ||
+            paused ||
+            !lastFrame ||
+            Date.now() - lastFrame > 6000 ||
+            d.primary !== true ||
+            !guidance(d)
+          )
+            return deny();
+          return json(200, { ok: await guideDesktop(d, signal) });
+        case 'control':
+        case 'locate':
+        case 'activate':
+        case 'select-search-by':
+        case 'select-court':
+        case 'open-result':
+        case 'close-tab':
+        case 'navigate':
+        case 'pointer':
         case 'search':
+        case 'close-all':
+        case 'close-both':
+        case 'close-second':
+        case 'minimize':
+        case 'maximize':
+        case 'restore':
+        case 'focus':
         case 'close-app':
         case 'type-text': {
-          if (!desktopAction || !(action === 'type-text' ? validText(d.value) : validName(d.value)))
+          if (
+            !desktopAction ||
+            !(['control', 'locate', 'activate'].includes(action)
+              ? validControl(action, d.value)
+              : [
+                    'navigate',
+                    'pointer',
+                    'close-tab',
+                    'open-result',
+                    'select-court',
+                    'select-search-by',
+                  ].includes(action)
+                ? validDirect(action, d.value)
+                : action === 'type-text'
+                  ? validText(d.value)
+                  : validName(d.value))
+          )
             return deny();
           if (busy) return json(409, { error: 'A task is still running.' });
           busy = true;
           try {
-            return json(200, { result: await desktopAction(action, d.value, signal) });
+            let kind = action,
+              value = d.value;
+            if (
+              action === 'open-result' &&
+              value === 'best' &&
+              recentMat &&
+              Date.now() < recentMat.until
+            ) {
+              kind = 'navigate';
+              value = recentMat.url;
+            }
+            recentMat = null;
+            const result = await desktopAction(kind, value, signal, d.retry === true);
+            if (kind === 'navigate' && ['browserSent', 'defaultSent'].includes(result)) {
+              const [browser, address] = value.split(' ');
+              const url = new URL(address);
+              if (
+                ['www.google.com', 'google.com', 'www.google.co.in', 'google.co.in'].includes(
+                  url.hostname,
+                ) &&
+                url.pathname === '/search'
+              ) {
+                const site = websiteRequest('open ' + url.searchParams.get('q'));
+                if (site?.kind === 'navigate')
+                  recentMat = {
+                    until: Date.now() + 120000,
+                    url: site.value.replace(/^default /, browser + ' '),
+                  };
+              }
+            }
+            return json(200, { result });
           } finally {
             busy = false;
           }
@@ -214,34 +340,86 @@ export function start({
           return;
         }
         case 'bar-state':
-          if (!bar || typeof d.flags !== 'string' || !/^[01]{4}$/.test(d.flags)) return deny();
+          if (!bar || typeof d.flags !== 'string' || !/^[01]{3}[0-9]$/.test(d.flags)) return deny();
           bar.update(d.flags);
           return json(200, { ok: true });
         case 'live': {
-          if (live || !key || !d.confirm) return deny();
+          if (live || !key || d.confirm !== true) return deny();
+          const mode = d.mode ?? 'audio';
+          if (!['audio', 'assist', 'guide'].includes(mode) || (mode !== 'audio' && d.share !== true))
+            return deny();
+          if (d.style !== undefined && (typeof d.style !== 'string' || d.style.length > 360))
+            return deny();
+          liveMode = mode;
+          lastFrame = 0;
+          paused = false;
           res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
           res.flushHeaders();
           const session = serveVoice(
             key,
             (p) => res.write(JSON.stringify(p) + '\n'),
             () => {
-              if (live === session) live = null;
+              if (live === session) {
+                live = null;
+                liveMode = '';
+                lastFrame = 0;
+                clearOverlays();
+              }
               res.end();
+            },
+            undefined,
+            {
+              mode,
+              voice: safeVoice(d.voice),
+              language: safeLanguage(d.language),
+              pace: d.pace,
+              style: d.style,
             },
           );
           live = session;
+          // Populate the local launcher cache while the socket is connecting.
+          if (mode !== 'guide' && process.platform === 'win32') catalog.list(signal).catch(() => {});
           res.once('close', () => session.stop());
           return;
         }
+        case 'pause-screen':
+          if (!live || liveMode === 'audio' || typeof d.paused !== 'boolean') return deny();
+          paused = d.paused;
+          lastFrame = 0;
+          if (paused) clearOverlays();
+          return json(200, { ok: true });
+        case 'frame': {
+          if (paused) return deny();
+          if (
+            !live ||
+            liveMode === 'audio' ||
+            !b64(d.data) ||
+            !d.data.startsWith('/9j/') ||
+            d.data.length > 950000
+          )
+            return deny();
+          if (Date.now() - lastFrame < 950) return json(200, { sent: false });
+          const sent = !!live.video(d.data);
+          if (sent) lastFrame = Date.now();
+          return json(200, { sent });
+        }
+        case 'mute':
+          if (!live) return deny();
+          live.mute();
+          return json(200, { ok: true });
+        case 'live-text':
+          if (!live || typeof d.value !== 'string' || !d.value.trim() || d.value.length > 2500)
+            return deny();
+          return json(200, { sent: live.text(d.value) });
         case 'audio':
           if (!live || !b64(d.data) || d.data.length > 32000) return deny();
-          live.audio(d.data);
-          return json(200, { ok: true });
+          return json(200, { ok: true, sent: live.audio(d.data) !== false });
         case 'answer':
           if (!live || typeof d.result !== 'string') return deny();
           live.respond(d.id, d.result);
           return json(200, { ok: true });
         case 'stop':
+          recentMat = null;
           live?.stop();
           return json(200, { ok: true });
         default:
@@ -258,6 +436,7 @@ export function start({
   idle.unref();
   server.on('close', () => {
     clearInterval(idle);
+    clearOverlays();
     bar?.close();
     live?.stop();
   });

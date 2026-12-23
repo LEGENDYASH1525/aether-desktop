@@ -1,7 +1,7 @@
 {
   "name": "aether-desktop",
   "description": "A private-by-default voice and desktop companion",
-  "version": "0.2.3",
+  "version": "0.3.5",
   "type": "module",
   "private": true,
   "license": "MIT",

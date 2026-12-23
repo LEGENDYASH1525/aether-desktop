@@ -11,6 +11,7 @@ static WCHAR key[512];
 static WCHAR root[MAX_PATH];
 static HINSTANCE instance;
 #include "control.h"
+#include "assist.h"
 
 static WCHAR target[] = L"AetherDesktop/Gemini";
 static BOOL saved = FALSE;
@@ -40,21 +41,74 @@ static BOOL writeSaved(void) {
     c.Persist = CRED_PERSIST_LOCAL_MACHINE;
     c.CredentialBlob = (LPBYTE)key;
     c.CredentialBlobSize = (DWORD)(lstrlenW(key) * sizeof(WCHAR));
-    return c.CredentialBlobSize && CredWriteW(&c, 0);
+    if (!c.CredentialBlobSize || !CredWriteW(&c, 0)) return FALSE;
+    WCHAR expected[ARRAYSIZE(key)];
+    CopyMemory(expected,key,sizeof key);
+    BOOL verified=readSaved(TRUE) && !lstrcmpW(expected,key);
+    SecureZeroMemory(expected,sizeof expected);
+    return verified;
 }
 
 static void showOptions(HWND dlg) {
     CheckDlgButton(dlg, 201, saved ? BST_CHECKED : BST_UNCHECKED);
     EnableWindow(GetDlgItem(dlg, 202), saved);
     SetDlgItemTextW(dlg, 403, saved ?
-        L"Saved key ready. Leave blank to reuse it, or enter a new key to replace it." :
-        L"Leave blank for local tools. Save only on a Windows account you trust.");
+        L"Saved on this PC. Leave blank to reuse your key or enter a replacement." :
+        L"Leave blank for local tools. Gemini usage may cost money. Hold Shift at launch to edit settings.");
+}
+
+static HBRUSH panel,fieldBg;
+static HFONT heading;
+static void styleSetup(HWND d) {
+    panel=CreateSolidBrush(RGB(17,17,28));
+    fieldBg=CreateSolidBrush(RGB(37,36,54));
+    HDC dc=GetDC(d);
+    heading=CreateFontW(-MulDiv(16,GetDeviceCaps(dc,LOGPIXELSY),72),0,0,0,600,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
+    ReleaseDC(d,dc);
+    SendDlgItemMessageW(d,401,WM_SETFONT,(WPARAM)heading,TRUE);
+    HMODULE dw=LoadLibraryExW(L"dwmapi.dll",NULL,LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if(dw){
+        typedef HRESULT(WINAPI *SetAttr)(HWND,DWORD,LPCVOID,DWORD);
+        SetAttr set=(SetAttr)GetProcAddress(dw,"DwmSetWindowAttribute");
+        BOOL dark=TRUE;
+        if(set)set(d,20,&dark,sizeof dark);
+        FreeLibrary(dw);
+    }
+}
+static INT_PTR drawSetupButton(DRAWITEMSTRUCT *b){
+    BOOL primary=b->CtlID==IDOK,down=b->itemState&ODS_SELECTED;
+    HDC dc=b->hDC;
+    RECT r=b->rcItem;
+    WCHAR label[64];
+    GetWindowTextW(b->hwndItem,label,64);
+    FillRect(dc,&r,panel);
+    HBRUSH bg=CreateSolidBrush(primary?(down?RGB(161,139,239):RGB(196,178,255)):(down?RGB(64,61,87):RGB(39,38,57)));
+    HGDIOBJ old=SelectObject(dc,bg),pen=SelectObject(dc,GetStockObject(NULL_PEN));
+    RoundRect(dc,0,0,r.right,r.bottom,14,14);
+    SelectObject(dc,pen);SelectObject(dc,old);DeleteObject(bg);
+    SetBkMode(dc,TRANSPARENT);
+    SetTextColor(dc,primary?RGB(25,19,45):(b->itemState&ODS_DISABLED?RGB(137,133,158):RGB(234,230,255)));
+    DrawTextW(dc,label,-1,&r,DT_CENTER|DT_VCENTER|DT_SINGLELINE);
+    if(b->itemState&ODS_FOCUS){InflateRect(&r,-4,-4);DrawFocusRect(dc,&r);}
+    return TRUE;
 }
 
 static INT_PTR CALLBACK setup(HWND dlg, UINT msg, WPARAM w, LPARAM l) {
     (void)l;
     switch (msg) {
+    case WM_CTLCOLORDLG:return (INT_PTR)panel;
+    case WM_CTLCOLORSTATIC:
+    case WM_CTLCOLORBTN:
+    case WM_CTLCOLOREDIT:{
+        int id=GetDlgCtrlID((HWND)l);
+        SetTextColor((HDC)w,id==402||id==403?RGB(183,179,207):RGB(245,243,255));
+        SetBkColor((HDC)w,id==200?RGB(37,36,54):RGB(17,17,28));
+        return (INT_PTR)(id==200?fieldBg:panel);
+    }
+    case WM_DRAWITEM:return drawSetupButton((DRAWITEMSTRUCT*)l);
+    case WM_DESTROY:DeleteObject(panel);DeleteObject(fieldBg);DeleteObject(heading);break;
     case WM_INITDIALOG:
+        styleSetup(dlg);
         saved = readSaved(FALSE);
         showOptions(dlg);
         SendDlgItemMessageW(dlg, 200, EM_SETLIMITTEXT, ARRAYSIZE(key)-1, 0);
@@ -173,14 +227,22 @@ int WINAPI WinMain(HINSTANCE current, HINSTANCE prev, LPSTR args, int show) {
     instance=current;
     SetProcessDPIAware();
     if(lstrcmpA(args,"--bar")==0)return runBar();
+    if(lstrcmpA(args,"--marks")==0)return markScreen();
+    if(!strncmp(args,"--control ",10))return sendShortcut(args+10);
+    if(lstrcmpA(args,"--pointer")==0)return runPointer(1.0);
+    if(lstrcmpA(args,"--pointer-slow")==0)return runPointer(0.58);
+    if(lstrcmpA(args,"--pointer-fast")==0)return runPointer(1.65);
     WCHAR node[MAX_PATH], launcher[1024], line[1500];
     DWORD len=GetModuleFileNameW(NULL,launcher,ARRAYSIZE(launcher));
     if(!len||len>=ARRAYSIZE(launcher))return errorBox(L"Move Aether to a shorter path.");
     if (!nodePath(node))
         return errorBox(L"Install Node.js 24 or newer from nodejs.org and restart Aether.");
+    BOOL settings = lstrcmpiA(args,"--settings")==0 || (GetAsyncKeyState(VK_SHIFT)&0x8000);
+    if (settings || !readSaved(TRUE)) {
     INT_PTR result=DialogBoxParamW(current,MAKEINTRESOURCEW(101),NULL,setup,0);
     if (result==-1) return errorBox(L"Could not open the startup window.");
     if (result!=IDOK) return 0;
+    }
     if (!makeRoot()) return errorBox(L"Could not create a temporary app folder.");
     if (!unpack()) {
         cleanup();

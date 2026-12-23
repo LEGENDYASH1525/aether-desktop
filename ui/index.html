@@ -15,6 +15,8 @@
       </button>
       <nav>
         <button data-act="home" data-i="wave" class="selected" title="Assistant"></button>
+        <button data-act="vision" data-i="eye" title="Live screen"></button>
+        <button data-act="flows" data-i="route" title="Workflows"></button>
         <button data-act="history" data-i="history" title="Session history"></button>
         <button data-act="tools" data-i="grid" title="Tools"></button>
         <button data-act="screen" data-i="scan" title="Capture a window"></button>
@@ -53,17 +55,36 @@
           <h1>How can I help?</h1>
           <p id="sub">Speak or type a command to get started.</p>
           <div class="chips">
-            <button data-act="screen"><span data-i="monitor"></span>Capture screen</button>
-            <button data-act="timer"><span data-i="timer"></span>Set a timer</button>
-            <button data-act="code"><span data-i="code"></span>Ask Codex</button>
+            <button data-act="vision"><span data-i="eye"></span>Live screen</button>
+            <button data-act="flows"><span data-i="route"></span>Workflows</button>
+            <button data-act="practice"><span data-i="pointer"></span>Try controls</button>
           </div>
         </div>
+        <section id="stageLive" hidden aria-label="Sharing with Gemini">
+          <div class="liveTop">
+            <span class="record"></span><strong id="liveKind"></strong
+            ><span id="frames">Connecting</span>
+          </div>
+          <div id="scene">
+            <div id="view"><div id="spot" hidden></div></div>
+          </div>
+          <div class="liveBottom">
+            <span id="targetName">Waiting for your question</span
+            ><button id="pauseShare" data-act="pauseShare" disabled>Pause screen</button
+            ><button data-act="stop">End sharing</button>
+          </div>
+        </section>
         <article id="chat" hidden aria-live="polite" aria-label="Conversation"></article>
       </section>
       <section class="dock">
+        <section id="progress" hidden aria-live="polite"></section>
         <div id="active" hidden>
           <div class="equal"></div>
-          <span id="state"></span><button data-act="stop">Stop</button>
+          <span id="state"></span
+          ><button id="finishTurn" hidden data-act="finishTurn" title="Tell Gemini you finished talking">
+            Finish turn</button
+          ><button id="liveMute" hidden data-act="muteMic">Mute mic</button
+          ><button data-act="stop">Stop</button>
         </div>
         <div id="attach" hidden>
           <img alt="Selected screenshot" /><span>Local preview</span
@@ -75,7 +96,7 @@
             aria-label="Message Aether"
             rows="1"
             id="prompt"
-            placeholder="Ask Aether anything..."
+            placeholder="Ask Aether or type a desktop command…"
             autocomplete="off"
             spellcheck="false"
             maxlength="12000"

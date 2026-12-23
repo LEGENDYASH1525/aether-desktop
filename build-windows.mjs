@@ -14,6 +14,7 @@ const runtime = [
   'server.mjs',
   'windows.mjs',
   'actions.mjs',
+  'access.mjs',
   'native-bar.mjs',
   'providers.mjs',
   'ui/index.html',
@@ -21,6 +22,8 @@ const runtime = [
   'ui/style.css',
   'ui/app.js',
   'ui/apps.js',
+  'ui/steps.js',
+  'ui/live-screen.js',
   'ui/mic.js',
   'ui/orb.js',
   'ui/voice.js',
@@ -48,7 +51,7 @@ const header =
     .join(',\n') +
   '\n};\n';
 writeFileSync(join(out, 'assets.h'), header);
-for (const file of ['desktop.c', 'control.h', 'desktop.rc'])
+for (const file of ['desktop.c', 'control.h', 'assist.h', 'desktop.rc'])
   copyFileSync(join(root, file), join(out, file));
 const run = (tool, args) =>
   execFileSync(tool, args, { cwd: out, stdio: ['ignore', 'inherit', 'inherit'] });

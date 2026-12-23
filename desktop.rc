@@ -1,24 +1,25 @@
 1 ICON "aether.ico"
 
-101 DIALOGEX 0, 0, 264, 184
+101 DIALOGEX 0, 0, 250, 207
 STYLE 0x80C808C0
-CAPTION "Aether Desktop"
+CAPTION "Aether"
 FONT 10, "Segoe UI"
 BEGIN
-    ICON 1, 400, 14, 13, 22, 22
-    LTEXT "Aether   /   Desktop assistant", 401, 45, 15, 204, 15
-    LTEXT "Use local tools without a key, or enter your own Gemini API key for live voice. Charges may apply.", 402, 14, 41, 235, 28
-    EDITTEXT 200, 14, 74, 236, 17, 0x500100A0
-    CONTROL "Remember key on this PC", 201, "Button", 0x50010003, 14, 98, 156, 14
-    PUSHBUTTON "Forget key", 202, 176, 95, 74, 19
-    LTEXT "", 403, 14, 120, 235, 26
-    PUSHBUTTON "Cancel", 2, 83, 152, 72, 20
-    DEFPUSHBUTTON "Open Aether", 1, 161, 152, 89, 20
+ ICON 1,400,16,14,22,22
+ LTEXT "Gemini Live",401,48,11,180,20
+ LTEXT "Optional voice connection",402,49,30,180,12
+ LTEXT "Gemini API key",404,16,54,216,12
+ EDITTEXT 200,16,69,218,20,0x500100A0
+ CONTROL "Remember key on this PC",201,"Button",0x50010003,16,96,150,15
+ CONTROL "Forget key",202,"Button",0x5001000B,167,94,67,19
+ LTEXT "",403,16,121,218,32
+ CONTROL "Cancel",2,"Button",0x5001000B,16,165,70,26
+ CONTROL "Open Aether",1,"Button",0x5001000B,92,165,142,26
 END
 
 1 VERSIONINFO
-FILEVERSION 0,2,3,0
-PRODUCTVERSION 0,2,3,0
+FILEVERSION 0,3,5,0
+PRODUCTVERSION 0,3,5,0
 FILEOS 0x40004
 FILETYPE 1
 BEGIN
@@ -28,10 +29,10 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Aether Desktop contributors"
       VALUE "FileDescription", "Aether Desktop"
-      VALUE "FileVersion", "0.2.3"
+      VALUE "FileVersion", "0.3.5"
       VALUE "OriginalFilename", "Aether.exe"
       VALUE "ProductName", "Aether Desktop"
-      VALUE "ProductVersion", "0.2.3"
+      VALUE "ProductVersion", "0.3.5"
     END
   END
   BLOCK "VarFileInfo"
